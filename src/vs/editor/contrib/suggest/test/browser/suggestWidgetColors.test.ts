@@ -27,7 +27,9 @@ function getMockTheme(type: ColorScheme, colors?: Partial<Record<ColorIdentifier
 		getTokenStyleMetadata: () => undefined,
 		tokenColorMap: [],
 		tokenFontMap: [],
-		semanticHighlighting: false
+		semanticHighlighting: false,
+		highlightingColorSpace: null,
+		colorSpace: null
 	};
 	return theme;
 }

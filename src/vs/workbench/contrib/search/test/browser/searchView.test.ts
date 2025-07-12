@@ -227,6 +227,8 @@ suite('Search View - folder location change', () => {
 				logService: { info: () => { } },
 				getKeywordSuggestions,
 				onSearchComplete: async () => { },
+				_pendingModelChanges: new Map(),
+				_modelChangeListeners: [],
 			});
 
 			await view.doSearch({} as ITextQuery, '', '', false, false, false, skipAISearch);

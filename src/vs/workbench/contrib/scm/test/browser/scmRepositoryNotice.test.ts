@@ -42,7 +42,7 @@ suite('SCM repository notice', () => {
 			override readonly visibleRepositories = [repository];
 			override getRepositoryNotice() { return shownNotice; }
 		};
-		const dataSource = store.add(new SCMTreeDataSource(() => ViewMode.List, new class extends mock<SCMStructuralDiffModel>() { }, new TestConfigurationService({ 'scm.showActionButton': true }), viewService));
+		const dataSource = store.add(new SCMTreeDataSource(() => ViewMode.List, new class extends mock<SCMStructuralDiffModel>() { }, () => false, new TestConfigurationService({ 'scm.showActionButton': true }), viewService));
 		type SortKey = ReturnType<ConstructorParameters<typeof SCMTreeSorter>[1]>;
 		const sorter = new SCMTreeSorter(() => ViewMode.List, () => 'path' as SortKey);
 		const describe = (element: unknown) => element === repository.input ? 'input' : element === group ? 'changes' : (element as { type: string }).type;

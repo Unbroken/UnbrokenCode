@@ -62,7 +62,7 @@ suite('Sessions - Terminal Tabs Styles', () => {
 					gap: terminal.row.getBoundingClientRect().top - terminal.tabs.getBoundingClientRect().top,
 					viewportHeight: terminal.list.clientHeight,
 				});
-				const inset = compact ? 2 : 4;
+				const inset = compact ? 0 : 4;
 				assert.deepStrictEqual({
 					agents: getRowStyles(agents.row),
 					editor: getRowStyles(editor.row),

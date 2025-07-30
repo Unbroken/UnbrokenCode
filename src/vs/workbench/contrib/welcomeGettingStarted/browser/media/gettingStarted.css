@@ -9,6 +9,8 @@
 	background-image: url('../../../../browser/media/code-icon.svg');
 	mask: none;
 	-webkit-mask: none;
+	font-size: 16px;
+	height: 16px;
 }
 
 .file-icons-enabled .show-file-icons .vscode_getting_started_page-name-file-icon.file-icon > .monaco-file-icon {
@@ -932,8 +934,8 @@
 
 .monaco-workbench .part.editor > .content .gettingStartedContainer .gettingStartedSlide .getting-started-checkbox {
 	color: inherit !important;
-	height: 18px;
-	width: 18px;
+	height: 13px;
+	width: 13px;
 	border: 1px solid transparent;
 	border-radius: 3px;
 	padding: 0;

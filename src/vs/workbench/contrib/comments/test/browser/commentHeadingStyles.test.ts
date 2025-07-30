@@ -343,9 +343,10 @@ suite('Floating comment heading styles', () => {
 		editor.style.position = 'absolute';
 		editor.style.left = '20px';
 		editor.style.top = '20px';
+		// A head a pixel taller than the icon actions, which are 18px tall in the compact UI
 		const head = dom.append(widget, dom.$('.head'));
-		head.style.height = '23px';
-		head.style.lineHeight = '23px';
+		head.style.height = '19px';
+		head.style.lineHeight = '19px';
 		const title = dom.append(head, dom.$('.review-title'));
 		title.textContent = 'A very long comment thread title that must not cover the actions';
 		const actions = dom.append(head, dom.$('.review-actions'));

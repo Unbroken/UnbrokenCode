@@ -1888,7 +1888,7 @@ suite('RemotesWidget', () => {
 		};
 		child.querySelector<HTMLElement>('.remotes-details-actions .secondary')!.click();
 		assert.deepStrictEqual({ badges, expanded, restored: !parent.querySelector<HTMLElement>('.remotes-overview')!.hidden }, {
-			badges: [{ count: '1', compact: true, rounded: '11px', background: 'rgb(51, 51, 51)' }, { count: '12', compact: true, rounded: '11px', background: 'rgb(51, 51, 51)' }],
+			badges: [{ count: '1', compact: true, rounded: '4px', background: 'rgb(51, 51, 51)' }, { count: '12', compact: true, rounded: '4px', background: 'rgb(51, 51, 51)' }],
 			expanded: { owner: remote.name, inTable: false, overviewHidden: true, title: 'Agent run behavior', noDeviceIcon: true }, restored: true,
 		});
 	});

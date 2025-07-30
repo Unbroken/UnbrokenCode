@@ -822,7 +822,7 @@ class ListDelegate implements IListVirtualDelegate<TreeElement> {
 		} else if (isSCMRepositoryNotice(element)) {
 			return this.noticeRenderer.getHeight(element);
 		} else {
-			return 22;
+			return 16;
 		}
 	}
 

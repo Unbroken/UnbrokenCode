@@ -790,8 +790,9 @@ suite('SCM structural diff tree', () => {
 					});
 				});
 			});
+			// Count badges are rounded rectangles rather than circles, which take less room
 			assert.deepStrictEqual(countStates, [false, true].flatMap(contrast => [false, true].flatMap(focused =>
-				countValues.map(value => ({ text: `${value}`, textCentered: true, lastDigitCentered: true, singleDigitIsCircular: true, backgroundVisible: true, hasContrastOutline: contrast, actionsVisible: focused, fits: true })),
+				countValues.map(value => ({ text: `${value}`, textCentered: true, lastDigitCentered: true, singleDigitIsCircular: value >= 10, backgroundVisible: true, hasContrastOutline: contrast, actionsVisible: focused, fits: true })),
 			)));
 		});
 	}

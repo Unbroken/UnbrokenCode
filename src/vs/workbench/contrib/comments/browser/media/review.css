@@ -914,14 +914,19 @@ div.preview.inline .monaco-editor .comment-range-glyph {
 
 .monaco-editor .comment-thread-floating-widget .review-widget .body .review-comment .review-comment-contents .comment-reactions .action-item a.action-label:not(.toolbar-toggle-pickReactions) {
 	padding: 0 var(--vscode-spacing-size40);
-	line-height: 20px;
+	line-height: 16px;
+}
+
+/* Reactions have the height of the other icon actions, which are compact */
+.monaco-editor .comment-thread-floating-widget .review-widget .body .review-comment .review-comment-contents .comment-reactions .action-item a.action-label:not(.toolbar-toggle-pickReactions) .reaction-label {
+	line-height: 16px;
 }
 
 /* Match the geometry of the other icon actions, including when reactions are present. */
 .monaco-editor .comment-thread-floating-widget .review-widget .body .review-comment .review-comment-contents .comment-reactions .action-item a.action-label.toolbar-toggle-pickReactions {
-	width: 16px;
+	width: 15px;
 	height: 16px;
-	padding: 3px;
+	padding: 1px 3px;
 	margin-top: 0;
 }
 

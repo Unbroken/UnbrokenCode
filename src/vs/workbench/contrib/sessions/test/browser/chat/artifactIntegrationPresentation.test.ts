@@ -1524,7 +1524,8 @@ suite('Artifact Integration Presentation', () => {
 		f.instantiation.stub(IQuickInputService, quickInput);
 		const a = f.artifact();
 		const panel = await open(f, a);
-		const picked = quickInput.pick([{ label: 'When Ready' }]);
+		// Enough items for the Quick Pick to reach the artifact details also with the compact Quick Pick rows
+		const picked = quickInput.pick([{ label: 'When Ready' }, ...Array.from({ length: 9 }, (_, index) => ({ label: `Option ${index}` }))]);
 		await timeout(0);
 		const quickWidget = f.host.querySelector<HTMLElement>('.quick-input-widget')!;
 		const context = f.contextView.getContextViewElement();

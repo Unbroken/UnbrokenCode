@@ -33,9 +33,6 @@ import { AuxiliaryBarMaximizedContext } from '../../../common/contextkeys.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { getActiveElement } from '../../../../base/browser/dom.js';
 import { isWeb } from '../../../../base/common/platform.js';
-import { IOnboardingService } from '../../welcomeOnboarding/common/onboardingService.js';
-import { ONBOARDING_STORAGE_KEY } from '../../welcomeOnboarding/common/onboardingTypes.js';
-import { IChatEntitlementService } from '../../../services/chat/common/chatEntitlementService.js';
 
 export const restoreWalkthroughsConfigurationKey = 'workbench.welcomePage.restorableWalkthroughs';
 export type RestoreWalkthroughsConfigurationValue = { folder: string; category?: string; step?: string };
@@ -71,7 +68,7 @@ export class StartupPageEditorResolverContribution extends Disposable implements
 						editor: this.instantiationService.createInstance(GettingStartedInput, options as GettingStartedEditorOptions),
 						options: {
 							...options,
-							pinned: false
+							pinned: options?.pinned ?? false
 						}
 					};
 				}
@@ -96,8 +93,6 @@ export class StartupPageRunnerContribution extends Disposable implements IWorkbe
 		@IStorageService private readonly storageService: IStorageService,
 		@INotificationService private readonly notificationService: INotificationService,
 		@IContextKeyService private readonly contextKeyService: IContextKeyService,
-		@IOnboardingService private readonly onboardingService: IOnboardingService,
-		@IChatEntitlementService private readonly chatEntitlementService: IChatEntitlementService,
 		@IAgentsModeService private readonly agentsModeService: IAgentsModeService,
 	) {
 		super();
@@ -249,9 +244,9 @@ export class StartupPageRunnerContribution extends Disposable implements IWorkbe
 			return; // not supported on web (e.g. codespaces, github.dev)
 		}
 
-		if (!this.configurationService.getValue<boolean>('workbench.welcomePage.experimentalOnboarding')) {
-			return; // experimental onboarding is disabled
-		}
+		return; // experimental onboarding is disabled
+
+		/*
 
 		if (this.chatEntitlementService.sentiment.hidden) {
 			return; // AI features are hidden, do not show AI-focused onboarding
@@ -272,6 +267,8 @@ export class StartupPageRunnerContribution extends Disposable implements IWorkbe
 		this._register(this.onboardingService.onDidDismiss(() => {
 			this.storageService.store(ONBOARDING_STORAGE_KEY, true, StorageScope.APPLICATION, StorageTarget.USER);
 		}));
+
+		*/
 	}
 }
 

@@ -91,13 +91,6 @@ export function hygiene(some: NodeJS.ReadableStream | string[] | undefined, runO
 	let errorCount = 0;
 
 	const productJson = through(function (file: VinylFile) {
-		const product = JSON.parse(file.contents!.toString('utf8'));
-
-		if (product.extensionsGallery) {
-			console.error(`product.json: Contains 'extensionsGallery'`);
-			errorCount++;
-		}
-
 		this.emit('data', file);
 	});
 

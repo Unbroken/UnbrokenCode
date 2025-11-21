@@ -4091,7 +4091,7 @@ suite('ModernUIContribution', () => {
 			maximumHeight: Number.POSITIVE_INFINITY,
 			onDidChange: Event.None,
 			layout: () => { },
-		}));
+		}, undefined, false, () => ({ rulers: [], typicalCharWidth: 8, contentLeft: 0 }), () => 0));
 		const title = appendElement(group, 'title tabs');
 		const strip = appendElement(title, 'tabs-and-actions-container');
 		strip.style.cssText = 'width: 100%; height: 32px;';

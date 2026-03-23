@@ -14,7 +14,7 @@ import { Schemas } from '../../../../base/common/network.js';
 import * as objects from '../../../../base/common/objects.js';
 import { isWindows } from '../../../../base/common/platform.js';
 import { extUri, extUriIgnorePathCase } from '../../../../base/common/resources.js';
-import { fuzzyContains, getNLines } from '../../../../base/common/strings.js';
+import { fuzzyContainsPartial, getNLines } from '../../../../base/common/strings.js';
 import { URI, UriComponents } from '../../../../base/common/uri.js';
 import { IFilesConfiguration } from '../../../../platform/files/common/files.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
@@ -699,7 +699,7 @@ const filePatternIgnoreCaseOptions = { ignoreCase: true };
 export function isFilePatternMatch(candidate: IRawFileMatch, filePatternToUse: string, fuzzy = true, ignoreCase?: boolean): boolean {
 	const pathToMatch = candidate.searchPath ? candidate.searchPath : candidate.relativePath;
 	return fuzzy ?
-		fuzzyContains(pathToMatch, filePatternToUse) :
+		fuzzyContainsPartial(pathToMatch, filePatternToUse) :
 		glob.match(filePatternToUse, pathToMatch, ignoreCase ? filePatternIgnoreCaseOptions : undefined);
 }
 

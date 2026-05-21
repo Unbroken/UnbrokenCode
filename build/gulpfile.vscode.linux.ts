@@ -26,6 +26,9 @@ const linuxDesktopName = product.linuxDesktopName;
 const copilotLinkHelper = readFileSync(path.join(root, 'resources/linux/copilot-link.sh'), 'utf8');
 const rpmCopilotLinkHelper = copilotLinkHelper.replace(/%/g, '%%');
 
+// Support VSCODE_BUILD_OUTPUT_DIR for Linux builds
+const buildOutputDir = process.env.VSCODE_BUILD_OUTPUT_DIR || path.dirname(root);
+
 const linuxPackageRevision = Math.floor(new Date().getTime() / 1000);
 
 function getDebPackageArch(arch: string): string {
@@ -38,7 +41,7 @@ function getDebPackageArch(arch: string): string {
 }
 
 function prepareDebPackage(arch: string) {
-	const binaryDir = '../VSCode-linux-' + arch;
+	const binaryDir = path.join(buildOutputDir, 'VSCode-linux-' + arch);
 	const debArch = getDebPackageArch(arch);
 	const destination = '.build/linux/deb/' + debArch + '/' + product.applicationName + '-' + debArch;
 
@@ -160,7 +163,7 @@ function getRpmPackageArch(arch: string): string {
 }
 
 function prepareRpmPackage(arch: string) {
-	const binaryDir = '../VSCode-linux-' + arch;
+	const binaryDir = path.join(buildOutputDir, 'VSCode-linux-' + arch);
 	const rpmArch = getRpmPackageArch(arch);
 	const stripBinary = process.env['STRIP'] ?? '/usr/bin/strip';
 
@@ -271,7 +274,7 @@ const snapArchitectureConfig: Record<SnapArchitecture, {
 };
 
 function prepareSnapPackage(arch: SnapArchitecture) {
-	const binaryDir = '../VSCode-linux-' + arch;
+	const binaryDir = path.join(buildOutputDir, 'VSCode-linux-' + arch);
 	const destination = getSnapBuildPath(arch);
 	const {
 		architecture,

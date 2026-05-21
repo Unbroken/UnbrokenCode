@@ -199,7 +199,7 @@ export function hygiene(some: NodeJS.ReadableStream | string[] | undefined, runO
 
 	const productJsonFilter = filter('product.json', { restore: true });
 	const snapshotFilter = filter(['**', '!**/*.snap', '!**/*.snap.actual']);
-	const yarnLockFilter = filter(['**', '!**/yarn.lock']);
+	const yarnLockFilter = filter(['**', '!**/yarn.lock', '!**/unbroken.version']);
 	const unicodeFilterStream = filter(Array.from(unicodeFilter), { restore: true });
 	const checkedFiles = new Set<string>();
 	const trackCheckedFile = () => through(function (file: VinylFile) {
@@ -356,7 +356,13 @@ if (import.meta.main) {
 					process.exit(1);
 				}
 
-				const some = out.split(/\r?\n/).filter((l) => !!l);
+				const some = out.split(/\r?\n/).filter((l) =>
+					!!l &&
+					l !== 'extensions/malterlib' &&
+					l !== 'extensions/vscode-clangd' &&
+					l !== 'extensions/codelldb'
+				);
+
 
 				if (some.length > 0) {
 					// Check copilot engines.vscode version if relevant files are staged
@@ -402,8 +408,8 @@ if (import.meta.main) {
 							process.exit(1);
 						});
 				} else {
-					console.error('No staged files found. Pass file paths to check unstaged files.');
-					process.exit(1);
+					// Only submodules, which have no files of their own here, or nothing at all, as when rewording a commit
+					console.log('No staged files to check. Pass file paths to check unstaged files.');
 				}
 			}
 		);

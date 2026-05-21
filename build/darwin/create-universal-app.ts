@@ -65,6 +65,8 @@ const x64ArchFiles = `{${[
 	'**/node_modules.asar.unpacked/@vscode/ripgrep-universal/bin/darwin-*/*',
 	'**/node_modules/@vscode/os-proxy-resolver-darwin-*/**',
 	'**/node_modules.asar.unpacked/@vscode/os-proxy-resolver-darwin-*/**',
+	'**/bin/vsce-sign',
+	'**/codelldb/lldb/bin/debugserver',
 ].join(',')}}`;
 
 /**

@@ -25,7 +25,7 @@ import { IApplicationStorageMainService } from '../../storage/electron-main/stor
 import { ITelemetryService } from '../../telemetry/common/telemetry.js';
 import { AvailableForDownload, ENABLE_EARLY_STAGING_SETTING, IQuitAndInstallOptions, IUpdate, State, StateType, UpdateType } from '../common/update.js';
 import { IMeteredConnectionService } from '../../meteredConnection/common/meteredConnection.js';
-import { AbstractUpdateService, createUpdateURL, getUpdateRequestHeaders, IUpdateURLOptions, UpdateErrorCategory, UpdateErrorClassification, UpdateErrorEvent } from './abstractUpdateService.js';
+import { AbstractUpdateService, createUpdateURL, getDarwinUpdatePlatform, getUpdateRequestHeaders, IUpdateURLOptions, UpdateErrorCategory, UpdateErrorClassification, UpdateErrorEvent } from './abstractUpdateService.js';
 
 type DarwinRestartOutcome = 'updated' | 'unexpectedCommit' | 'sameCommit' | 'unknownCommit' | 'vetoed' | 'hostError';
 type ShipItStateFileStatus = 'missing' | 'earlyStagingOn' | 'earlyStagingOff' | 'unreadable';
@@ -521,7 +521,7 @@ function createElectronHost(): IDarwinUpdateHost {
 			timestamp: releaseDate instanceof Date ? releaseDate.getTime() || undefined : releaseDate,
 		})),
 		registerEarlyStaging: enabled => electron.systemPreferences.registerDefaults({ SquirrelMacEnableEarlyStaging: enabled }),
-		setFeedURL: (url, headers) => electron.autoUpdater.setFeedURL({ url, headers }),
+		setFeedURL: (url, headers) => electron.autoUpdater.setFeedURL({ url, headers, serverType: 'json' }),
 		checkForUpdates: () => electron.autoUpdater.checkForUpdates(),
 		quitAndInstall: () => electron.autoUpdater.quitAndInstall(),
 		collectEarlyStagingDiagnostic: collectEarlyStagingDiagnosticSnapshot,
@@ -871,8 +871,8 @@ export class DarwinUpdateService extends AbstractUpdateService implements IRelau
 	}
 
 	protected override getUpdateFeedUrl(quality: string, commit: string, options?: IUpdateURLOptions): string | undefined {
-		const assetID = this.productService.darwinUniversalAssetId ?? (process.arch === 'x64' ? 'darwin' : 'darwin-arm64');
-		return createUpdateURL(this.productService.updateUrl!, assetID, quality, commit, options);
+		const assetID = getDarwinUpdatePlatform(process.arch, electron.app.runningUnderARM64Translation);
+		return createUpdateURL(this.productService.updateUrl!, assetID, quality, commit, { ...options, releaseStream: this.releaseStream });
 	}
 
 	protected buildUpdateFeedUrl(quality: string, commit: string, options?: IUpdateURLOptions): string | undefined {

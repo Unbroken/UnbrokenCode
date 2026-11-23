@@ -6,7 +6,6 @@
 import { LayoutPriority, Orientation, Sizing, SplitView } from '../../../../base/browser/ui/splitview/splitview.js';
 import { Disposable, dispose, IDisposable } from '../../../../base/common/lifecycle.js';
 import { Event } from '../../../../base/common/event.js';
-import { isLinux } from '../../../../base/common/platform.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { ITerminalChatService, ITerminalConfigurationService, ITerminalGroupService, ITerminalInstance, ITerminalService, TerminalConnectionState, TerminalDataTransfers } from './terminal.js';
@@ -414,10 +413,16 @@ export class TerminalTabbedView extends Disposable {
 			void this._handleContainerDrop(event);
 		}));
 		this._register(dom.addDisposableListener(terminalContainer, 'mousedown', async (event: MouseEvent) => {
+			// Each right press decides for its own context menu, also when an earlier one ended its
+			// click elsewhere
+			if (event.button === 2) {
+				this._cancelContextMenu = false;
+			}
+			// The split that was clicked, which may not be the active one. Pressing a split's host
+			// background doesn't focus its xterm before this event bubbles.
 			const target = event.target;
 			let terminal = this._terminalGroupService.activeInstance;
-			if (isLinux && event.button === 1 && dom.isHTMLElement(target)) {
-				// Pressing a split's host background doesn't focus its xterm before this event bubbles.
+			if (dom.isHTMLElement(target)) {
 				const pane = target.closest('.terminal-split-pane');
 				if (pane) {
 					terminal = this._terminalGroupService.activeGroup?.terminalInstances.find(instance => pane.contains(instance.domElement)) ?? terminal;
@@ -442,6 +447,11 @@ export class TerminalTabbedView extends Disposable {
 			event.preventDefault();
 			event.stopImmediatePropagation();
 			this._cancelContextMenu = false;
+		}));
+		this._register(dom.addDisposableListener(this._tabContainer, 'mousedown', (event: MouseEvent) => {
+			if (event.button === 2) {
+				this._cancelContextMenu = false;
+			}
 		}));
 		this._register(dom.addDisposableListener(this._tabContainer, 'contextmenu', (event: MouseEvent) => {
 			const rightClickBehavior = this._terminalConfigurationService.config.rightClickBehavior;

@@ -22,7 +22,7 @@ import { DEFAULT_CUSTOM_TITLEBAR_HEIGHT, getMacOSWindowControlsPosition } from '
 import { IWindowState, WindowMode } from '../../../window/electron-main/window.js';
 import { URI } from '../../../../base/common/uri.js';
 import { NativeParsedArgs } from '../../../environment/common/argv.js';
-import { FocusMode } from '../../../native/common/native.js';
+import { FocusMode, IDisplayCutout, IDisplayShape } from '../../../native/common/native.js';
 import { release } from 'os';
 import { BaseWindow } from '../../electron-main/windowImpl.js';
 import { defaultBrowserWindowOptions, getAuxiliaryWindowRestoreMode, getClaimedAuxiliaryWindowMode, isBackgroundThrottlingAllowed, isHiddenWindowMode } from '../../electron-main/windows.js';
@@ -208,6 +208,45 @@ suite('BaseWindow - restoring a window state', () => {
 			minimized: ['showInactive', 'minimize'],
 			maximizedMinimized: ['maximize', 'showInactive', 'minimize'],
 		});
+	});
+});
+
+(isMacintosh ? suite : suite.skip)('BaseWindow - display cutout', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('follows what macOS shows beside the camera cutout only while the cutout reaches into the window', () => {
+		const clock = sinon.useFakeTimers();
+		try {
+			const cutout = { left: 838.5, right: 897.5, bottom: 40, floats: true };
+			let shape: IDisplayShape = { ...NO_DISPLAY_SHAPE, cutout, coversMenuBar: false }; // in simple full screen
+			let reads = 0;
+			const configurationService = new TestConfigurationService({ window: { titleBarStyle: 'custom' } });
+			store.add(configurationService.onDidChangeConfigurationEmitter);
+			const window = store.add(new TestWindow(
+				configurationService,
+				new InMemoryTestStateMainService(),
+				upcastPartial<IEnvironmentMainService>({ args: { _: [] } }),
+				store.add(new NullLogService()),
+				upcastPartial<IDisplayShapeMainService>({ onDidChange: Event.None, getWindowDisplayShape: () => (reads++, shape), setCoversMenuBarInFullScreen: () => { }, windowLevelDidChange: () => { } })
+			));
+			const changes: (IDisplayCutout | undefined)[] = [];
+			store.add(window.onDidChangeDisplayShape(e => changes.push(e.cutout)));
+			const on = sinon.stub();
+			const removeListener = sinon.stub();
+			window.setWin(upcastPartial<BrowserWindow>({ on, removeListener, setSheetOffset: sinon.stub() }));
+
+			const grown = { ...cutout, right: 921 };
+			shape = { ...shape, cutout: grown }; // the microphone indicator appears beside the Dynamic Island
+			clock.tick(500);
+			shape = { ...NO_DISPLAY_SHAPE }; // the window leaves full screen
+			clock.tick(500);
+			const readsAfterLeaving = reads;
+			clock.tick(5000);
+
+			assert.deepStrictEqual({ changes, readsSinceLeaving: reads - readsAfterLeaving }, { changes: [cutout, grown, undefined], readsSinceLeaving: 0 });
+		} finally {
+			clock.restore();
+		}
 	});
 });
 

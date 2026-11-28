@@ -8,7 +8,7 @@ import { Event, Emitter } from '../../base/common/event.js';
 import { onUnexpectedError } from '../../base/common/errors.js';
 import { alert } from '../../base/browser/ui/aria/aria.js';
 import { EventType, addDisposableListener, getClientArea, size, IDimension, isAncestorUsingFlowTo, computeScreenAwareSize, getActiveDocument, getWindows, getActiveWindow, isActiveDocument, getWindow, getWindowId, getActiveElement, Dimension } from '../../base/browser/dom.js';
-import { onDidChangeFullscreen, isFullscreen, isWCOEnabled, onDidChangeDisplayCutout } from '../../base/browser/browser.js';
+import { onDidChangeFullscreen, isFullscreen, isWCOEnabled, onDidChangeDisplayCutout, hasDisplayCutout } from '../../base/browser/browser.js';
 import { isWindows, isLinux, isMacintosh, isWeb, isIOS } from '../../base/common/platform.js';
 import { EditorInputCapabilities, GroupIdentifier, isResourceEditorInput, IUntypedEditorInput, pathsToEditors } from '../common/editor.js';
 import { SidebarPart } from './parts/sidebar/sidebarPart.js';
@@ -528,10 +528,18 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		// Fullscreen changes
 		this._register(onDidChangeFullscreen(windowId => this.onFullscreenChanged(windowId)));
 
-		// Display cutout changes, which keep the custom title bar visible, and move the overlays
-		// that keep clear of the cutout, such as the quick input, which follow layouts
+		// Display cutouts coming and going, which keep the custom title bar visible, and move the
+		// overlays that keep clear of the cutout, such as the quick input, which follow layouts.
+		// Not as a cutout only changes, such as the Dynamic Island growing to show that the
+		// microphone is in use: a layout would close context menus.
+		let mainWindowHasDisplayCutout = hasDisplayCutout(mainWindow);
 		this._register(onDidChangeDisplayCutout(windowId => {
-			if (windowId === mainWindow.vscodeWindowId && hasCustomTitlebar(this.configurationService)) {
+			if (windowId !== mainWindow.vscodeWindowId || hasDisplayCutout(mainWindow) === mainWindowHasDisplayCutout) {
+				return;
+			}
+
+			mainWindowHasDisplayCutout = hasDisplayCutout(mainWindow);
+			if (hasCustomTitlebar(this.configurationService)) {
 				this.updateCustomTitleBarVisibility();
 				this.layout();
 			}

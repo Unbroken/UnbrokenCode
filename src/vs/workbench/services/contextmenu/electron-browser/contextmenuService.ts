@@ -25,7 +25,7 @@ import { Event, Emitter } from '../../../../base/common/event.js';
 import { AnchorAlignment, AnchorAxisAlignment, isAnchor } from '../../../../base/browser/ui/contextview/contextview.js';
 import { getMenuActionGroupTitle, IMenuService } from '../../../../platform/actions/common/actions.js';
 import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
-import { Disposable, IDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
 import { IHostService } from '../../host/browser/host.js';
 import { FocusMode } from '../../../../platform/native/common/native.js';
 import { StandardMouseEvent } from '../../../../base/browser/mouseEvent.js';
@@ -37,8 +37,13 @@ export class ContextMenuService implements IContextMenuService {
 	private impl: HTMLContextMenuService | NativeContextMenuService;
 	private listener?: IDisposable;
 
-	get onDidShowContextMenu(): Event<void> { return this.impl.onDidShowContextMenu; }
-	get onDidHideContextMenu(): Event<void> { return this.impl.onDidHideContextMenu; }
+	// Forwarded, so that listeners keep getting the events as the implementation changes with the menu style
+	private readonly _onDidShowContextMenu = new Emitter<void>();
+	readonly onDidShowContextMenu: Event<void> = this._onDidShowContextMenu.event;
+	private readonly _onDidHideContextMenu = new Emitter<void>();
+	readonly onDidHideContextMenu: Event<void> = this._onDidHideContextMenu.event;
+	private readonly implListeners = new DisposableStore();
+	private menuVisible = false;
 
 	constructor(
 		@INotificationService notificationService: INotificationService,
@@ -59,6 +64,7 @@ export class ContextMenuService implements IContextMenuService {
 		// set initial context menu service
 		let isNativeContextMenu = hasNativeContextMenu(configurationService);
 		this.impl = createContextMenuService(isNativeContextMenu);
+		this.relayEvents();
 
 		// MacOS does not need a restart when the menu style changes
 		// It should update the context menu style on menu style configuration change
@@ -73,16 +79,43 @@ export class ContextMenuService implements IContextMenuService {
 					return;
 				}
 
+				if (!isNativeContextMenu && this.menuVisible) { // the active context view is then the menu
+					contextViewService.hideContextView(true); // cancels a menu it shows, which tells as it closes
+				}
 				this.impl.dispose();
 				this.impl = createContextMenuService(newIsNativeContextMenu);
+				this.relayEvents();
 				isNativeContextMenu = newIsNativeContextMenu;
 			});
 		}
 	}
 
+	/**
+	 * Forwards the events of the current implementation. A menu that the implementation it
+	 * replaces shows is taken to be hidden, since that implementation no longer tells.
+	 */
+	private relayEvents(): void {
+		this.implListeners.clear();
+		if (this.menuVisible) {
+			this.menuVisible = false;
+			this._onDidHideContextMenu.fire();
+		}
+		this.implListeners.add(this.impl.onDidShowContextMenu(() => {
+			this.menuVisible = true;
+			this._onDidShowContextMenu.fire();
+		}));
+		this.implListeners.add(this.impl.onDidHideContextMenu(() => {
+			this.menuVisible = false;
+			this._onDidHideContextMenu.fire();
+		}));
+	}
+
 	dispose(): void {
 		this.listener?.dispose();
+		this.implListeners.dispose();
 		this.impl.dispose();
+		this._onDidShowContextMenu.dispose();
+		this._onDidHideContextMenu.dispose();
 	}
 
 	showContextMenu(delegate: IContextMenuDelegate | IContextMenuMenuDelegate): void {

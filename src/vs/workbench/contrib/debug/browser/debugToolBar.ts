@@ -16,7 +16,7 @@ import { RunOnceScheduler } from '../../../../base/common/async.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import * as errors from '../../../../base/common/errors.js';
 import { Event } from '../../../../base/common/event.js';
-import { DisposableStore, markAsSingleton, MutableDisposable } from '../../../../base/common/lifecycle.js';
+import { DisposableStore, markAsSingleton, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { Platform, platform } from '../../../../base/common/platform.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -65,6 +65,16 @@ export class DebugToolBar extends Themable implements IWorkbenchContribution {
 
 	private readonly trackPixelRatioListener = this._register(new MutableDisposable());
 
+	/** The room the toolbar leaves for the window controls at the left and right edges of the window, in CSS pixels. */
+	private readonly windowControlsWidth: { readonly left: number; readonly right: number };
+
+	/** The listeners of the drag of the toolbar in progress, if any. */
+	private readonly drag = this._register(new MutableDisposable<DisposableStore>());
+
+	/** The button that started the drag in progress, and its bit of `MouseEvent.buttons`. */
+	private dragButton = 0;
+	private dragButtonMask = 0;
+
 	constructor(
 		@INotificationService private readonly notificationService: INotificationService,
 		@ITelemetryService private readonly telemetryService: ITelemetryService,
@@ -88,10 +98,11 @@ export class DebugToolBar extends Themable implements IWorkbenchContribution {
 		// Use CSS calculations to avoid having to force layout with `.clientWidth`
 		const controlsOnLeft = controlsOnTitlebar && platform === Platform.Mac;
 		const controlsOnRight = controlsOnTitlebar && (platform === Platform.Windows || platform === Platform.Linux);
+		this.windowControlsWidth = { left: controlsOnLeft ? 60 : 0, right: controlsOnRight ? 100 : 0 };
 		this.$el.style.transform = `translate(
 			min(
-				max(${controlsOnLeft ? '60px' : '0px'}, calc(-50% + (100vw * var(--x-position)))),
-				calc(100vw - 100% - ${controlsOnRight ? '100px' : '0px'})
+				max(${this.windowControlsWidth.left}px, calc(-50% + (100vw * var(--x-position)))),
+				calc(100vw - 100% - ${this.windowControlsWidth.right}px)
 			),
 			var(--y-position)
 		)`;
@@ -171,7 +182,7 @@ export class DebugToolBar extends Themable implements IWorkbenchContribution {
 
 		this._register(dom.addDisposableGenericMouseUpListener(this.dragArea, (event: MouseEvent) => {
 			const mouseClickEvent = new StandardMouseEvent(dom.getWindow(this.dragArea), event);
-			if (mouseClickEvent.detail === 2) {
+			if (mouseClickEvent.detail === 2 && !(this.drag.value && event.button !== this.dragButton && (event.buttons & this.dragButtonMask))) { // not during a drag of another button
 				// double click on debug bar centers it again #8250
 				this.setCoordinates(0.5, this.yDefault);
 				this.storePosition();
@@ -179,37 +190,59 @@ export class DebugToolBar extends Themable implements IWorkbenchContribution {
 		}));
 
 		this._register(dom.addDisposableGenericMouseDownListener(this.dragArea, (e: MouseEvent) => {
+			if (this.drag.value && e.button !== this.dragButton && (e.buttons & this.dragButtonMask)) {
+				return; // another button pressed during a drag, which stays the one that started
+			}
+
+			const drag = this.drag.value = new DisposableStore();
+			this.dragButton = e.button;
+			const buttonMask = this.dragButtonMask = [1, 4, 2, 8, 16][e.button] ?? 0;
 			this.dragArea.classList.add('dragged');
+			drag.add(toDisposable(() => this.dragArea.classList.remove('dragged')));
 			const activeWindow = dom.getWindow(this.layoutService.activeContainer);
 			const originEvent = new StandardMouseEvent(activeWindow, e);
 
 			const originX = this.computeCurrentXPercent();
 			const originY = this.getCurrentYPosition();
 
-			const mouseMoveListener = dom.addDisposableGenericMouseMoveListener(activeWindow, (e: MouseEvent) => {
+			let target: { readonly x: number; readonly y: number } | undefined; // where the drag has taken the toolbar, if it moved
+			drag.add(dom.addDisposableGenericMouseMoveListener(activeWindow, (e: MouseEvent) => {
 				const mouseMoveEvent = new StandardMouseEvent(activeWindow, e);
 				// Prevent default to stop editor selecting text #8524
 				mouseMoveEvent.preventDefault();
-				this.setCoordinates(
-					originX + (mouseMoveEvent.posx - originEvent.posx) / activeWindow.innerWidth,
-					originY + mouseMoveEvent.posy - originEvent.posy,
-				);
-			});
+				target = {
+					x: originX + (mouseMoveEvent.posx - originEvent.posx) / activeWindow.innerWidth,
+					y: originY + mouseMoveEvent.posy - originEvent.posy,
+				};
+				this.setCoordinates(target.x, target.y);
+			}));
 
-			const mouseUpListener = dom.addDisposableGenericMouseUpListener(activeWindow, (e: MouseEvent) => {
-				this.storePosition();
-				this.dragArea.classList.remove('dragged');
+			drag.add(dom.addDisposableGenericMouseUpListener(activeWindow, (e: MouseEvent) => { // in the capture phase, as the toolbar's actions stop releases over them
+				if (e.buttons & buttonMask) {
+					return; // another button was released, and the one that started the drag is still held
+				}
 
-				mouseMoveListener.dispose();
-				mouseUpListener.dispose();
-			});
+				this.drag.clear();
+				const centered = e.detail === 2 && dom.isHTMLElement(e.target) && this.dragArea.contains(e.target); // by the grip's own listener, on a double-click
+				if (target && !centered) {
+					this.setCoordinates(target.x, target.y); // keeps clear of the camera cutout as it is now, which may have changed since the last move
+					this.storePosition();
+				} else {
+					this.setCoordinates(); // a click keeps the position, rather than one the toolbar has to keep clear of a camera cutout
+				}
+			}, true));
 		}));
 
 		this._register(this.layoutService.onDidChangePartVisibility(() => this.setCoordinates()));
-		this._register(Event.any<unknown>(onDidChangeDisplayCutout, this.layoutService.onDidLayoutActiveContainer)(() => this.setCoordinates())); // keep clear of a camera cutout as it comes and moves
+		this._register(Event.any<unknown>(onDidChangeDisplayCutout, this.layoutService.onDidLayoutActiveContainer)(() => {
+			if (!this.drag.value) { // a drag places the toolbar itself
+				this.setCoordinates(); // keep clear of a camera cutout as it comes, moves and grows
+			}
+		}));
 
 		this._register(this.layoutService.onDidChangeActiveContainer(async () => {
 			this._yRange = undefined;
+			this.drag.clear(); // a drag ends as the toolbar moves to another window, which may have closed during it
 
 			// note: we intentionally don't keep the activeContainer before the
 			// `await` clause to avoid any races due to quickly switching windows.
@@ -309,7 +342,8 @@ export class DebugToolBar extends Themable implements IWorkbenchContribution {
 		const cutout = this.layoutService.activeContainerOffset.displayCutout;
 		if (cutout && y < cutout.bottom) {
 			const width = this.$el.offsetWidth;
-			const left = dom.getWindow(this.$el).innerWidth * x - width / 2;
+			const windowWidth = dom.getWindow(this.$el).innerWidth;
+			const left = Math.min(Math.max(this.windowControlsWidth.left, windowWidth * x - width / 2), windowWidth - width - this.windowControlsWidth.right); // as the transform places it
 			if (left < cutout.right && left + width > cutout.left) {
 				y = cutout.bottom;
 			}

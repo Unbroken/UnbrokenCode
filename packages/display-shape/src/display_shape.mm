@@ -144,10 +144,80 @@ static bool CutoutFloats(NSScreen *screen, NSRect cutout) {
 	return maxY > -INFINITY && isFloatingCutout();
 }
 
-// Returns where the camera cutout at the top of the given window's display
-// reaches into the window, in points from the window's top left corner, and
-// whether it floats below the top edge of the display, or `undefined` when it
-// does not reach into the window.
+// How far apart, in points, what macOS shows beside the cutout can be from it, and
+// from each other, and still be taken to grow it.
+static const double CutoutGrowthGap = 2;
+
+// How far, in points, the Dynamic Island reaches past the indicator it grows to
+// hold in full screen, measured on macOS 27.2.
+static const double GrownCutoutPadding = 3;
+
+// Returns the given cutout of the given window's display grown by what macOS shows
+// beside it, such as the indicator that the microphone or the camera is in use,
+// which the Dynamic Island grows to hold. No API tells where that is, but macOS
+// shows the indicator in a window of its own above the menu bar, so the cutout
+// takes in the windows of other processes above the menu bar, and above the given
+// window, that show and lie in the cutout's band at the top of the display and
+// reach the cutout, or each other. Windows that reach below the band, such as
+// menus, are left out. The island grows evenly around the camera in full screen,
+// also on the side without the indicator, so the cutout does too.
+static NSRect GetGrownCutout(NSWindow *window, NSRect cutout) {
+	NSScreen *primaryScreen = NSScreen.screens.firstObject;
+	NSScreen *screen = window.screen;
+	if (primaryScreen == nil || screen == nil) {
+		return cutout;
+	}
+
+	CGWindowID windowNumber = window.windowNumber > 0 ? (CGWindowID)window.windowNumber : kCGNullWindowID;
+	NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(windowNumber != kCGNullWindowID ? kCGWindowListOptionOnScreenAboveWindow : kCGWindowListOptionOnScreenOnly, windowNumber));
+	NSMutableArray<NSValue *> *candidates = [NSMutableArray array];
+	pid_t ownProcess = getpid();
+	NSPoint mouse = [NSEvent mouseLocation];
+	for (NSDictionary *info in windows) {
+		CGRect bounds;
+		if ([info[(id)kCGWindowOwnerPID] intValue] == ownProcess || [info[(id)kCGWindowLayer] integerValue] <= NSMainMenuWindowLevel ||
+			[info[(id)kCGWindowName] isEqual:@"Cursor"] || [info[(id)kCGWindowAlpha] doubleValue] <= 0 || ![info[(id)kCGWindowBounds] isKindOfClass:[NSDictionary class]] ||
+			!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &bounds)) {
+			continue;
+		}
+
+		// Window bounds have their origin at the top left corner of the primary display, with y growing downwards
+		NSRect frame = NSMakeRect(bounds.origin.x, NSMaxY(primaryScreen.frame) - CGRectGetMaxY(bounds), bounds.size.width, bounds.size.height);
+		// The pointer is a window at the level of the indicator too, which only Screen Recording access tells the name of
+		if (info[(id)kCGWindowName] == nil && NSPointInRect(mouse, frame)) {
+			continue;
+		}
+		if (!NSIsEmptyRect(frame) && NSMinY(frame) >= NSMinY(cutout) - 0.5 && NSMaxY(frame) <= NSMaxY(screen.frame) + 0.5 && NSWidth(frame) < NSWidth(screen.frame) / 2) {
+			[candidates addObject:[NSValue valueWithRect:frame]];
+		}
+	}
+
+	// What reaches the cutout, or each other, decides how far the island grows
+	NSRect reached = cutout;
+	for (BOOL didGrow = YES; didGrow;) {
+		didGrow = NO;
+		for (NSUInteger index = 0; index < candidates.count; index++) {
+			NSRect frame = candidates[index].rectValue;
+			if (NSMinX(frame) <= NSMaxX(reached) + CutoutGrowthGap && NSMaxX(frame) >= NSMinX(reached) - CutoutGrowthGap) {
+				reached = NSUnionRect(reached, frame);
+				[candidates removeObjectAtIndex:index--];
+				didGrow = YES;
+			}
+		}
+	}
+	if (NSEqualRects(reached, cutout)) {
+		return cutout;
+	}
+
+	double center = NSMidX(cutout);
+	double halfWidth = MAX(NSMaxX(reached) - center, center - NSMinX(reached)) + GrownCutoutPadding;
+	return NSMakeRect(center - halfWidth, NSMinY(cutout), halfWidth * 2, NSHeight(cutout));
+}
+
+// Returns where the camera cutout at the top of the given window's display, with
+// what macOS shows beside it, reaches into the window, in points from the window's
+// top left corner, and whether the cutout floats below the top edge of the
+// display, or `undefined` when it does not reach into the window.
 static napi_value GetWindowDisplayCutout(napi_env env, napi_callback_info info) {
 	size_t argc = 1;
 	napi_value argv[1];
@@ -165,11 +235,12 @@ static napi_value GetWindowDisplayCutout(napi_env env, napi_callback_info info) 
 			return undefined; // no cutout, or the window is clear of it
 		}
 
+		NSRect grown = GetGrownCutout(window, cutout);
 		napi_value result;
 		if (napi_create_object(env, &result) != napi_ok ||
-			!SetNumber(env, result, "left", NSMinX(cutout) - NSMinX(frame)) ||
-			!SetNumber(env, result, "right", NSMaxX(cutout) - NSMinX(frame)) ||
-			!SetNumber(env, result, "bottom", NSMaxY(frame) - NSMinY(cutout))) {
+			!SetNumber(env, result, "left", NSMinX(grown) - NSMinX(frame)) ||
+			!SetNumber(env, result, "right", NSMaxX(grown) - NSMinX(frame)) ||
+			!SetNumber(env, result, "bottom", NSMaxY(frame) - NSMinY(grown))) {
 			return undefined;
 		}
 

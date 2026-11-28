@@ -67,19 +67,24 @@ class WindowManager {
 	private readonly _onDidChangeDisplayCutout = new Emitter<number>();
 	readonly onDidChangeDisplayCutout = this._onDidChangeDisplayCutout.event;
 
-	private readonly mapWindowIdToDisplayCutout = new Map<number, boolean>();
+	private readonly mapWindowIdToDisplayCutout = new Map<number, IWindowDisplayCutout>();
 
-	setHasDisplayCutout(hasDisplayCutout: boolean, targetWindow: Window): void {
-		if (this.hasDisplayCutout(targetWindow) === hasDisplayCutout) {
+	setDisplayCutout(cutout: IWindowDisplayCutout | undefined, targetWindow: Window): void {
+		const windowId = this.getWindowId(targetWindow);
+		const current = this.mapWindowIdToDisplayCutout.get(windowId);
+		if (current === cutout || (current && cutout && current.left === cutout.left && current.right === cutout.right && current.bottom === cutout.bottom)) {
 			return;
 		}
 
-		const windowId = this.getWindowId(targetWindow);
-		this.mapWindowIdToDisplayCutout.set(windowId, hasDisplayCutout);
+		if (cutout) {
+			this.mapWindowIdToDisplayCutout.set(windowId, { left: cutout.left, right: cutout.right, bottom: cutout.bottom });
+		} else {
+			this.mapWindowIdToDisplayCutout.delete(windowId);
+		}
 		this._onDidChangeDisplayCutout.fire(windowId);
 	}
 	hasDisplayCutout(targetWindow: Window): boolean {
-		return !!this.mapWindowIdToDisplayCutout.get(this.getWindowId(targetWindow));
+		return this.mapWindowIdToDisplayCutout.has(this.getWindowId(targetWindow));
 	}
 
 	private getWindowId(targetWindow: Window): number {
@@ -120,11 +125,24 @@ export function isFullscreen(targetWindow: Window): boolean {
 export const onDidChangeFullscreen = WindowManager.INSTANCE.onDidChangeFullscreen;
 
 /**
- * Sets whether the camera cutout of the display reaches into the given window,
- * as it does when the window covers the menu bar in full screen.
+ * Where the camera cutout of the display, with what macOS shows beside it, reaches
+ * into a window, in screen points from the window's top left corner.
  */
-export function setHasDisplayCutout(hasDisplayCutout: boolean, targetWindow: Window): void {
-	WindowManager.INSTANCE.setHasDisplayCutout(hasDisplayCutout, targetWindow);
+export interface IWindowDisplayCutout {
+	readonly left: number;
+	readonly right: number;
+	readonly bottom: number;
+}
+
+/**
+ * Sets where the camera cutout of the display reaches into the given window, as
+ * it does when the window covers the menu bar in full screen, or `undefined` when
+ * it doesn't. {@link onDidChangeDisplayCutout} fires as the cutout comes, goes
+ * or changes, such as when the Dynamic Island grows to show that the microphone
+ * is in use.
+ */
+export function setDisplayCutout(cutout: IWindowDisplayCutout | undefined, targetWindow: Window): void {
+	WindowManager.INSTANCE.setDisplayCutout(cutout, targetWindow);
 }
 export function hasDisplayCutout(targetWindow: Window): boolean {
 	return WindowManager.INSTANCE.hasDisplayCutout(targetWindow);

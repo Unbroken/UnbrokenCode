@@ -5,7 +5,7 @@
 
 import { Event } from '../../../../base/common/event.js';
 import { Color } from '../../../../base/common/color.js';
-import { getZoomFactor, setHasDisplayCutout } from '../../../../base/browser/browser.js';
+import { getZoomFactor, setDisplayCutout } from '../../../../base/browser/browser.js';
 import { Button } from '../../../../base/browser/ui/button/button.js';
 import { toDisposable } from '../../../../base/common/lifecycle.js';
 import { $, addDisposableListener, append, EventType, getWindow, getWindowId, hide, prepend, show } from '../../../../base/browser/dom.js';
@@ -122,7 +122,7 @@ export class NativeTitlebarPart extends BrowserTitlebarPart {
 	 * the window controls macOS shows with it, so the title bar shows its own.
 	 */
 	private async handleDisplayShape(targetWindowId: number): Promise<void> {
-		this._register(toDisposable(() => setHasDisplayCutout(false, this.targetWindow)));
+		this._register(toDisposable(() => setDisplayCutout(undefined, this.targetWindow)));
 
 		let receivedChange = false;
 		this._register(Event.filter(this.nativeHostService.onDidChangeWindowDisplayShape, e => e.windowId === targetWindowId)(({ shape }) => {
@@ -141,13 +141,17 @@ export class NativeTitlebarPart extends BrowserTitlebarPart {
 			return;
 		}
 
+		const heightChanged = cutout?.bottom !== this.screenCutout?.bottom || cutout?.floats !== this.screenCutout?.floats;
 		this.screenCutout = cutout;
 		this.coversMenuBar = coversMenuBar;
-		setHasDisplayCutout(!!cutout, this.targetWindow);
+		setDisplayCutout(cutout, this.targetWindow);
 		this.layoutDisplayCutout();
+		this.scheduleTitleBarToolBarOverflowCheck(); // the room beside the cutout changes without the title bar's size
 		this.updateFullScreenWindowControls();
 		this.updateStyles();
-		this._onDidChange.fire(undefined); // the height follows the cutout
+		if (heightChanged) {
+			this._onDidChange.fire(undefined); // the height follows the cutout, which a window lays out for, closing context menus
+		}
 	}
 
 	override get displayCutout(): ILayoutDisplayCutout | undefined {

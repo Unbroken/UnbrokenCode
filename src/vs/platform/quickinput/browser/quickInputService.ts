@@ -19,6 +19,7 @@ import { IQuickInputOptions, IQuickInputStyles, QuickInputHoverDelegate } from '
 import { QuickInputController, IQuickInputControllerHost } from './quickInputController.js';
 import { IConfigurationService } from '../../configuration/common/configuration.js';
 import { getWindow } from '../../../base/browser/dom.js';
+import { onDidChangeDisplayCutout } from '../../../base/browser/browser.js';
 import { IObservable, autorun, observableValue } from '../../../base/common/observable.js';
 
 export class QuickInputService extends Themable implements IQuickInputService {
@@ -99,6 +100,14 @@ export class QuickInputService extends Themable implements IQuickInputService {
 		this._register(host.onDidLayoutActiveContainer(dimension => {
 			if (getWindow(host.activeContainer) === getWindow(controller.container)) {
 				controller.layout(dimension, host.activeContainerOffset.quickPickTop, host.activeContainerOffset.displayCutout);
+			}
+		}));
+		// Camera cutouts that only change, such as the Dynamic Island growing to show that the
+		// microphone is in use, which the workbench doesn't lay out for
+		this._register(onDidChangeDisplayCutout(windowId => {
+			const window = getWindow(controller.container);
+			if (windowId === window.vscodeWindowId && getWindow(host.activeContainer) === window) {
+				controller.layout(host.activeContainerDimension, host.activeContainerOffset.quickPickTop, host.activeContainerOffset.displayCutout);
 			}
 		}));
 		this._register(host.onDidChangeActiveContainer(() => {

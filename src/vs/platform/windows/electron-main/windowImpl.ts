@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import electron, { BrowserWindowConstructorOptions, Display } from 'electron';
-import { DeferredPromise, RunOnceScheduler, timeout, Delayer } from '../../../base/common/async.js';
+import { DeferredPromise, IntervalTimer, RunOnceScheduler, timeout, Delayer } from '../../../base/common/async.js';
 import { CancellationToken } from '../../../base/common/cancellation.js';
 import { toErrorMessage } from '../../../base/common/errorMessage.js';
 import { Emitter, Event } from '../../../base/common/event.js';
@@ -212,7 +212,17 @@ export abstract class BaseWindow extends Disposable implements IBaseWindow {
 	private _displayShape = NO_DISPLAY_SHAPE;
 	get displayShape(): IDisplayShape { return this._displayShape; }
 
+	/**
+	 * Follows what macOS shows beside the camera cutout while the cutout reaches into the window,
+	 * as it does in full screen, such as the indicator that the microphone is in use, which grows
+	 * the Dynamic Island. It comes and goes without an event.
+	 */
+	private readonly displayCutoutWatcher = this._register(new MutableDisposable<IntervalTimer>());
+
 	private sheetOffset: number | undefined = undefined;
+
+	/** How often, in milliseconds, to look for what macOS shows beside the camera cutout. */
+	private static readonly DISPLAY_CUTOUT_WATCH_INTERVAL = 500;
 
 	protected _win: electron.BrowserWindow | null = null;
 	get win() { return this._win; }
@@ -372,6 +382,18 @@ export abstract class BaseWindow extends Disposable implements IBaseWindow {
 				this._win.setSheetOffset(Math.max(this.sheetOffset, Math.ceil(shape.cutout?.bottom ?? 0))); // keep dialogs below the camera cutout, where the title bar grows to
 			}
 			this._onDidChangeDisplayShape.fire(shape);
+		}
+
+		if (shape.cutout) {
+			if (!this.displayCutoutWatcher.value) {
+				const watcher = new IntervalTimer();
+				this.displayCutoutWatcher.value = watcher;
+				if (this.displayCutoutWatcher.value === watcher) { // not if the window was disposed meanwhile, such as by a listener of the change
+					watcher.cancelAndSet(() => this.updateDisplayShape(), BaseWindow.DISPLAY_CUTOUT_WATCH_INTERVAL);
+				}
+			}
+		} else {
+			this.displayCutoutWatcher.clear();
 		}
 	}
 

@@ -18,7 +18,7 @@ import { IColorTheme, IThemeService } from '../../../../platform/theme/common/th
 import { MODERN_UI_INACTIVE_SHELL_BACKGROUND, MODERN_UI_SHELL_BACKGROUND, TITLE_BAR_ACTIVE_BACKGROUND, TITLE_BAR_ACTIVE_FOREGROUND, TITLE_BAR_INACTIVE_FOREGROUND, TITLE_BAR_INACTIVE_BACKGROUND, TITLE_BAR_BORDER, WORKBENCH_BACKGROUND } from '../../../common/theme.js';
 import { isMacintosh, isWindows, isLinux, isWeb, isNative, platformLocale } from '../../../../base/common/platform.js';
 import { Color } from '../../../../base/common/color.js';
-import { EventType, EventHelper, Dimension, append, $, addDisposableListener, prepend, reset, getWindow, getWindowId, isAncestor, getActiveDocument, isHTMLElement, AnimationFrameScheduler } from '../../../../base/browser/dom.js';
+import { EventType, EventHelper, Dimension, append, $, addDisposableListener, prepend, reset, getWindow, getWindowId, isAncestor, getActiveDocument, isHTMLElement, AnimationFrameScheduler, scheduleAtNextAnimationFrame } from '../../../../base/browser/dom.js';
 import { CustomMenubarControl } from './menubarControl.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
@@ -284,6 +284,9 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 
 	private actionToolBar!: WorkbenchToolBar;
 	private readonly actionToolBarDisposable = this._register(new DisposableStore());
+	private contextMenuVisible = false;
+	private actionToolBarRelayoutPending = false;
+	private readonly actionToolBarDeferredRelayout = this._register(new MutableDisposable());
 	private readonly editorActionsChangeDisposable = this._register(new DisposableStore());
 	private actionToolBarElement!: HTMLElement;
 	private readonly centerAdjacentToolBarDisposable = this._register(new DisposableStore());
@@ -762,6 +765,18 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 			hoverDelegate: this.hoverDelegate
 		}));
 
+		// Checks whether the actions fit beside a camera cutout once menus close, which keeps an open
+		// menu's button for its focus to return to, also of menus that the actions show themselves
+		this.contextMenuVisible = false;
+		this.actionToolBarDisposable.add(this.contextMenuService.onDidShowContextMenu(() => this.contextMenuVisible = true));
+		this.actionToolBarDisposable.add(this.contextMenuService.onDidHideContextMenu(() => {
+			this.contextMenuVisible = false;
+			if (this.actionToolBarRelayoutPending) {
+				// After the menu has returned focus to its button, which it does once it has closed
+				this.actionToolBarDeferredRelayout.value = scheduleAtNextAnimationFrame(getWindow(this.element), () => this.scheduleTitleBarToolBarOverflowCheck());
+			}
+		}));
+
 		if (this.editorActionsEnabled) {
 			this.actionToolBarDisposable.add(this.editorGroupsContainer.onDidChangeActiveGroup(() => this.createActionToolBarMenus({ editorActions: true })));
 		}
@@ -1002,9 +1017,28 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 	}
 
 	/**
+	 * Checks again whether the optional title bar toolbars fit, such as after the room beside a
+	 * camera cutout changed, which doesn't change the title bar's size.
+	 */
+	protected scheduleTitleBarToolBarOverflowCheck(): void {
+		this.actionToolBarRelayoutPending = this.contextMenuVisible;
+		if (this.contextMenuVisible) {
+			return; // once the menu has closed, as the actions then settle
+		}
+
+		this.actionToolBar?.relayout(); // the actions that fit beside the cutout come first
+		this.titleBarToolBarOverflowScheduler?.schedule();
+	}
+
+	/**
 	 * Hides optional title bar toolbars when showing them would push the trailing window controls off-screen (#303222).
 	 */
 	private updateTitleBarToolBarOverflow(): void {
+		if (this.contextMenuVisible) {
+			this.actionToolBarRelayoutPending = true; // once the menu has closed, keeping its button for its focus to return to
+			return;
+		}
+
 		const centerAdjacentToolBarElement = this.centerAdjacentToolBarElement?.classList.contains('has-no-actions') ? undefined : this.centerAdjacentToolBarElement;
 		const updateToolBarElement = this.updateToolBarElement?.classList.contains('has-no-actions') ? undefined : this.updateToolBarElement;
 

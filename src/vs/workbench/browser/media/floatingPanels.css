@@ -852,6 +852,13 @@
 		border-bottom-left-radius: var(--modern-ui-screen-corner-bottom-left-hug-x) var(--modern-ui-screen-corner-bottom-left-hug-y);
 		corner-bottom-left-shape: var(--modern-ui-screen-corner-shape);
 	}
+
+	/* Content that fills the editor up to the window's corner and outlines itself, such as the
+	   Welcome page with keyboard focus, which marks itself at the corner, follows the corner */
+	.part.editor.floating-editor-outer-left.floating-editor-outer-bottom:not(.modal-editor-part) > .content .modern-ui-at-window-corner-bottom-left {
+		border-bottom-left-radius: var(--modern-ui-screen-corner-bottom-left-hug-x) var(--modern-ui-screen-corner-bottom-left-hug-y);
+		corner-bottom-left-shape: var(--modern-ui-screen-corner-shape);
+	}
 }
 
 .monaco-workbench:is([data-screen-corner-bottom-right], .nostatusbar[data-window-corner-bottom-right]).modern-ui.floating-panels.modern-ui-compact {
@@ -897,6 +904,11 @@
 	}
 
 	.webview-overlay-content.webview-overlay-outer-right.webview-overlay-outer-bottom:not(.webview-overlay-modal) {
+		border-bottom-right-radius: var(--modern-ui-screen-corner-bottom-right-hug-x) var(--modern-ui-screen-corner-bottom-right-hug-y);
+		corner-bottom-right-shape: var(--modern-ui-screen-corner-shape);
+	}
+
+	.part.editor.floating-editor-outer-right.floating-editor-outer-bottom:not(.modal-editor-part) > .content .modern-ui-at-window-corner-bottom-right {
 		border-bottom-right-radius: var(--modern-ui-screen-corner-bottom-right-hug-x) var(--modern-ui-screen-corner-bottom-right-hug-y);
 		corner-bottom-right-shape: var(--modern-ui-screen-corner-shape);
 	}

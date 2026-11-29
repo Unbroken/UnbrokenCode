@@ -213,7 +213,7 @@ export class StartupPageRunnerContribution extends Disposable implements IWorkbe
 					index: editor ? 0 : undefined,
 					pinned: false,
 					preserveFocus: this.shouldPreserveFocus(),
-					...{ showTelemetryNotice }
+					...{ showTelemetryNotice, openedWithWindow: true }
 				},
 			});
 		}

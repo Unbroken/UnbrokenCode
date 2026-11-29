@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { $, Dimension, addDisposableListener, append, clearNode, reset } from '../../../../base/browser/dom.js';
+import { ILifecycleService, LifecyclePhase } from '../../../services/lifecycle/common/lifecycle.js';
 import { renderFormattedText } from '../../../../base/browser/formattedTextRenderer.js';
 import { status } from '../../../../base/browser/ui/aria/aria.js';
 import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
@@ -213,6 +214,7 @@ export class GettingStartedPage extends EditorPane {
 		@IMarkdownRendererService private readonly markdownRendererService: IMarkdownRendererService,
 		@IChatEntitlementService private readonly chatEntitlementService: IChatEntitlementService,
 		@IDefaultAccountService private readonly defaultAccountService: IDefaultAccountService,
+		@ILifecycleService private readonly lifecycleService: ILifecycleService,
 	) {
 
 		super(GettingStartedPage.ID, group, telemetryService, themeService, storageService);
@@ -370,6 +372,11 @@ export class GettingStartedPage extends EditorPane {
 
 	override async setInput(newInput: GettingStartedInput, options: GettingStartedEditorOptions | undefined, context: IEditorOpenContext, token: CancellationToken) {
 		await super.setInput(newInput, options, context, token);
+
+		// The page takes focus as it opens with the window, such as a new one, unless something else keeps it
+		this.focusOpensWithWindow = newInput.openedWithWindow && !options?.preserveFocus;
+		newInput.openedWithWindow = false;
+
 		const selectedCategory = options?.selectedCategory ?? newInput.selectedCategory;
 		const selectedStep = options?.selectedStep ?? newInput.selectedStep;
 		await this.applyInput({ ...options, selectedCategory, selectedStep });
@@ -1299,6 +1306,7 @@ export class GettingStartedPage extends EditorPane {
 
 	layout(size: Dimension) {
 		this.detailsScrollbar.value?.scanDomNode();
+		this.markWindowCorners();
 
 		this.categoriesPageScrollbar?.scanDomNode();
 		this.detailsPageScrollbar?.scanDomNode();
@@ -1815,6 +1823,19 @@ export class GettingStartedPage extends EditorPane {
 		}
 	}
 
+	/**
+	 * Marks the page where it reaches the bottom corners of the editor area, which follow the
+	 * window's rounded corners, so that its keyboard focus outline follows them too.
+	 */
+	private markWindowCorners(): void {
+		const editorContent = this.container.closest('.part.editor > .content');
+		const content = editorContent?.getBoundingClientRect();
+		const page = this.container.getBoundingClientRect();
+		const reachesBottom = !!content && Math.abs(page.bottom - content.bottom) < 1;
+		this.container.classList.toggle('modern-ui-at-window-corner-bottom-left', reachesBottom && Math.abs(page.left - content.left) < 1);
+		this.container.classList.toggle('modern-ui-at-window-corner-bottom-right', reachesBottom && Math.abs(page.right - content.right) < 1);
+	}
+
 	override focus() {
 		super.focus();
 
@@ -1828,9 +1849,28 @@ export class GettingStartedPage extends EditorPane {
 		if (parent) {
 			// Only set focus if there is no other focued element outside this chain.
 			// This prevents us from stealing back focus from other focused elements such as quick pick due to delayed load.
-			this.container.focus();
+			// Without keyboard focus as the page opens with the window, such as a new one, which the
+			// browser would take for keyboard focus as nothing in the window had input yet
+			const opensWithWindow = this.focusOpensWithWindow && this.lifecycleService.phase < LifecyclePhase.Eventually;
+			this.focusOpensWithWindow = false;
+			this.focusRingHidden = opensWithWindow;
+			this.container.focus(opensWithWindow ? { focusVisible: false } : undefined);
+		} else if (active === this.container && this.focusRingHidden && this.lifecycleService.phase >= LifecyclePhase.Eventually) {
+			// Focus asked for again once the window has started, such as from the keyboard, rather
+			// than as the page loads, decides on the keyboard focus anew, if it is still hidden
+			this.focusRingHidden = false;
+			if (!this.container.matches(':focus-visible')) {
+				this.container.blur();
+				this.container.focus();
+			}
 		}
 	}
+
+	/** Whether the page takes focus as it opens with the window, which doesn't show keyboard focus. */
+	private focusOpensWithWindow = false;
+
+	/** Whether the page has focus that it took as it opened with the window, without keyboard focus. */
+	private focusRingHidden = false;
 }
 
 export class GettingStartedInputSerializer implements IEditorSerializer {

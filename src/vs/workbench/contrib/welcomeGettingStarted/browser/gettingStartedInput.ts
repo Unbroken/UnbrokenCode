@@ -22,6 +22,8 @@ export interface GettingStartedEditorOptions extends IEditorOptions {
 	showNewExperience?: boolean;
 	/** Command to execute when pressing "Go Back" instead of showing the categories slide */
 	returnToCommand?: string;
+	/** Whether the page opens with the window, rather than as the user asked for it */
+	openedWithWindow?: boolean;
 }
 
 export class GettingStartedInput extends EditorInput {
@@ -75,7 +77,15 @@ export class GettingStartedInput extends EditorInput {
 		this._showWelcome = options.showWelcome ?? true;
 		this._walkthroughPageTitle = options.walkthroughPageTitle;
 		this._returnToCommand = options.returnToCommand;
+		this.openedWithWindow = !!options.openedWithWindow;
 	}
+
+	/**
+	 * Whether the page opened with the window and hasn't taken focus since, which it then takes
+	 * without showing keyboard focus while the window starts: the browser would show the focus the
+	 * page sets itself as keyboard focus, as nothing in the window had input yet.
+	 */
+	openedWithWindow: boolean;
 
 	override getName() {
 		return this.walkthroughPageTitle ? localize('walkthroughPageTitle', 'Walkthrough: {0}', this.walkthroughPageTitle) : localize('getStarted', "Welcome");

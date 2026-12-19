@@ -85,7 +85,19 @@
 			ipcRenderer.invoke('vscode:fetchShellEnv')
 		]);
 
-		return { ...process.env, ...shellEnv, ...userEnv };
+		// A CLI that a GUI app or launchd started lacks the shell environment and
+		// marks its environment so: the shell environment applies over that one. As the
+		// shell environment is resolved once per app, it can carry variables that it
+		// inherited from another launch (such as `SSH_AUTH_SOCK`), as for a Dock launch
+		const env: typeof process.env = userEnv['VSCODE_CLI_WITHOUT_SHELL_ENV'] === '1'
+			? { ...process.env, ...userEnv, ...shellEnv }
+			: { ...process.env, ...shellEnv, ...userEnv };
+
+		// The marker only matters to the main process: keep it from the processes that
+		// the window starts, such as a CLI that an extension runs, which would inherit it
+		delete env['VSCODE_CLI_WITHOUT_SHELL_ENV'];
+
+		return env;
 	})();
 
 	//#endregion

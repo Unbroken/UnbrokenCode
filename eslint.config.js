@@ -1574,6 +1574,7 @@ export default [
 						'tar',
 						'tas-client',
 						'tls',
+						'tty',
 						'undici',
 						'undici-types',
 						'url',

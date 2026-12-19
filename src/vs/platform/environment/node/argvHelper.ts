@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import { dirname, resolve } from '../../../base/common/path.js';
-import { IProcessEnvironment, isWindows } from '../../../base/common/platform.js';
+import { IProcessEnvironment, isWindows, OperatingSystem, OS } from '../../../base/common/platform.js';
 import { localize } from '../../../nls.js';
 import { NativeParsedArgs } from '../common/argv.js';
 import { ErrorReporter, NATIVE_CLI_COMMANDS, OPTIONS, parseArgs } from './argv.js';
@@ -115,4 +115,56 @@ export function addArg(argv: string[], ...args: string[]): string[] {
 
 export function isLaunchedFromCli(env: IProcessEnvironment): boolean {
 	return env['VSCODE_CLI'] === '1';
+}
+
+/**
+ * The environment variable that marks whether a CLI environment lacks the user's shell environment.
+ */
+export const cliWithoutShellEnvironmentKey = 'VSCODE_CLI_WITHOUT_SHELL_ENV';
+
+/**
+ * Marks whether the environment that the CLI passes to the app holds the user's
+ * shell environment. It does not when a GUI app or launchd started the CLI: the
+ * environment then has a minimal `PATH` and no shell customizations, the CLI has no
+ * terminal, and `TERM` is unset, empty or `dumb`. The environment is used as it is when
+ * `useAsIs` (as with `--preserve-env` or `--force-disable-user-env`), on Windows,
+ * which resolves no shell environment, and when a shell that resolves the shell
+ * environment runs the CLI from its startup files, which resolving it again would
+ * run again.
+ *
+ * The marker is always set, to `0` or `1`, so that it overrides the marker of the
+ * running instance when the app merges a window's environment over its own.
+ */
+export function markCliShellEnvironment(env: IProcessEnvironment, hasTerminal: boolean, useAsIs: boolean, os: OperatingSystem = OS): void {
+	const term = env['TERM'];
+	const inResolvingShell = env['VSCODE_RESOLVING_ENVIRONMENT'] === '1';
+	const withoutShellEnvironment = os !== OperatingSystem.Windows && !hasTerminal && !useAsIs && !inResolvingShell && (!term || term === 'dumb');
+	env[cliWithoutShellEnvironmentKey] = withoutShellEnvironment ? '1' : '0';
+}
+
+/**
+ * Whether the environment comes from a CLI that holds the user's shell environment,
+ * so that the app should use it instead of resolving the shell environment.
+ */
+export function isLaunchedFromCliWithShellEnvironment(env: IProcessEnvironment): boolean {
+	return isLaunchedFromCli(env) && env[cliWithoutShellEnvironmentKey] !== '1';
+}
+
+/**
+ * The environment of another instance to pass on to the window it opens: all of it
+ * with `--preserve-env` or when it comes from a CLI, and else none. For a CLI that
+ * lacks the shell environment, the window resolves it and applies it over this one.
+ *
+ * A passed on environment always has the marker, so that the marker of the running
+ * instance does not apply when the app merges the window's environment over its own.
+ */
+export function getEnvironmentForWindow(env: IProcessEnvironment, preserveEnv: boolean): IProcessEnvironment | undefined {
+	if (preserveEnv || isLaunchedFromCliWithShellEnvironment(env)) {
+		return env[cliWithoutShellEnvironmentKey] === '0' ? env : { ...env, [cliWithoutShellEnvironmentKey]: '0' };
+	}
+	if (isLaunchedFromCli(env)) {
+		return env;
+	}
+
+	return undefined;
 }

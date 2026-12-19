@@ -81,7 +81,9 @@ export interface ISandboxNodeProcess extends INodeProcess {
 	 * - `userEnv`    : this is instance specific environment, e.g. if the user started the program
 	 *                  from a terminal and changed certain variables
 	 *
-	 * The order of overwrites is `process.env` < `shellEnv` < `userEnv`.
+	 * The order of overwrites is `process.env` < `shellEnv` < `userEnv`, except when `userEnv`
+	 * is marked as lacking the shell environment, as for a window that a CLI started by a GUI app
+	 * opened in a running instance, where it is `process.env` < `userEnv` < `shellEnv`.
 	 */
 	shellEnv(): Promise<IProcessEnvironment>;
 }

@@ -4,8 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { ChildProcess, spawn, SpawnOptions, StdioOptions } from 'child_process';
-import { chmodSync, existsSync, readFileSync, statSync, truncateSync, unlinkSync } from 'fs';
+import { chmodSync, closeSync, existsSync, openSync, readFileSync, statSync, truncateSync, unlinkSync } from 'fs';
 import { homedir, tmpdir } from 'os';
+import { isatty } from 'tty';
 import { startProfiling, ProfilingSession, Target } from '../../base/node/profiling.js';
 import { Event } from '../../base/common/event.js';
 import { isAbsolute, resolve, join, dirname } from '../../base/common/path.js';
@@ -16,7 +17,7 @@ import { findFreePort } from '../../base/node/ports.js';
 import { watchFileContents } from '../../platform/files/node/watcher/nodejs/nodejsWatcherLib.js';
 import { NativeParsedArgs } from '../../platform/environment/common/argv.js';
 import { buildHelpMessage, buildStdinMessage, buildVersionMessage, NATIVE_CLI_COMMANDS, OPTIONS } from '../../platform/environment/node/argv.js';
-import { addArg, parseCLIProcessArgv } from '../../platform/environment/node/argvHelper.js';
+import { addArg, cliWithoutShellEnvironmentKey, markCliShellEnvironment, parseCLIProcessArgv } from '../../platform/environment/node/argvHelper.js';
 import { combineUriFlags } from './cliArgs.js';
 import { getStdinFilePath, hasStdinWithoutTty, readFromStdin, stdinDataListener } from '../../platform/environment/node/stdin.js';
 import { createWaitMarkerFileSync } from '../../platform/environment/node/wait.js';
@@ -41,6 +42,27 @@ function shouldSpawnCliProcess(argv: NativeParsedArgs): boolean {
 		|| !!argv['telemetry'];
 }
 
+/**
+ * Whether a terminal runs the CLI: one of its standard streams is a TTY, or, with
+ * all of them redirected, it still has a controlling terminal. Not checked on
+ * Windows, which uses the CLI environment as it is.
+ */
+function hasTerminal(): boolean {
+	if (isWindows) {
+		return false;
+	}
+	if (isatty(0) || isatty(1) || isatty(2)) {
+		return true; // not `process.stdin.isTTY` and co., which initialize the streams and can make inherited pipes nonblocking
+	}
+
+	try {
+		closeSync(openSync('/dev/tty', 'r'));
+		return true;
+	} catch {
+		return false; // no controlling terminal, as when a GUI app or launchd started the CLI
+	}
+}
+
 export async function main(argv: string[]): Promise<void> {
 	let args: NativeParsedArgs;
 
@@ -50,6 +72,11 @@ export async function main(argv: string[]): Promise<void> {
 		console.error(err.message);
 		return;
 	}
+
+	// Only for the desktop app, see below: this process and the servers it starts use
+	// its environment as they did before, so drop a marker inherited from a process
+	// that the app started
+	delete process.env[cliWithoutShellEnvironmentKey];
 
 	for (const subcommand of NATIVE_CLI_COMMANDS) {
 		if (args[subcommand]) {
@@ -227,6 +254,13 @@ export async function main(argv: string[]): Promise<void> {
 		};
 
 		delete env['ELECTRON_RUN_AS_NODE'];
+
+		// Tell the app whether this environment holds the user's shell environment
+		markCliShellEnvironment(env, hasTerminal(), !!(args['preserve-env'] || args['force-disable-user-env']));
+
+		// Set by a shell that resolves the environment and runs this CLI from its startup
+		// files: the marker now records that, and the app outlives that shell
+		delete env['VSCODE_RESOLVING_ENVIRONMENT'];
 
 		const processCallbacks: ((child: ChildProcess) => Promise<void>)[] = [];
 

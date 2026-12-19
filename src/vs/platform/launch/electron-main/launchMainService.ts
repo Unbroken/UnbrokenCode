@@ -11,7 +11,7 @@ import { whenDeleted } from '../../../base/node/pfs.js';
 import { IConfigurationService } from '../../configuration/common/configuration.js';
 import { NativeParsedArgs } from '../../environment/common/argv.js';
 import { IEnvironmentMainService } from '../../environment/electron-main/environmentMainService.js';
-import { isLaunchedFromCli } from '../../environment/node/argvHelper.js';
+import { getEnvironmentForWindow, isLaunchedFromCli } from '../../environment/node/argvHelper.js';
 import { createDecorator } from '../../instantiation/common/instantiation.js';
 import { ILogService } from '../../log/common/log.js';
 import { IURLService } from '../../url/common/url.js';
@@ -133,8 +133,11 @@ export class LaunchMainService implements ILaunchMainService {
 			 * as the first window, for example, it gets the same resolved user shell environment.
 			 *
 			 * https://github.com/microsoft/vscode/issues/194736
+			 *
+			 * A CLI that a GUI app or launchd started has no shell environment to preserve:
+			 * its window resolves the shell environment and applies it over the CLI's one.
 			 */
-			userEnv: (args['preserve-env'] || context === OpenContext.CLI) ? userEnv : undefined,
+			userEnv: getEnvironmentForWindow(userEnv, !!args['preserve-env']),
 			waitMarkerFileURI,
 			remoteAuthority,
 			forceProfile: args.profile,

@@ -6,7 +6,8 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { formatOptions, Option, OptionDescriptions, Subcommand, parseArgs, ErrorReporter } from '../../node/argv.js';
-import { addArg } from '../../node/argvHelper.js';
+import { addArg, getEnvironmentForWindow, isLaunchedFromCliWithShellEnvironment, markCliShellEnvironment } from '../../node/argvHelper.js';
+import { IProcessEnvironment, OperatingSystem } from '../../../../base/common/platform.js';
 
 function o(description: string, type: 'boolean' | 'string' | 'string[]' = 'string'): Option<any> {
 	return {
@@ -216,6 +217,67 @@ suite('parseArgs', () => {
 			{ testcmd: { testArg: 'foo', testX: true, '_': [] }, '_': [] },
 			[]
 		);
+	});
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+});
+
+suite('CLI shell environment', () => {
+
+	/**
+	 * Runs a CLI with the given environment, and returns whether the app takes that
+	 * environment to hold the shell environment and what it passes on to a window.
+	 */
+	function launch(env: IProcessEnvironment, options: { hasTerminal?: boolean; preserveEnv?: boolean; forceDisableUserEnv?: boolean; os?: OperatingSystem } = {}) {
+		const cliEnv: IProcessEnvironment = { VSCODE_CLI: '1', PATH: '/usr/bin:/bin', ...env };
+		markCliShellEnvironment(cliEnv, !!options.hasTerminal, !!(options.preserveEnv || options.forceDisableUserEnv), options.os ?? OperatingSystem.Macintosh);
+		const windowEnv = getEnvironmentForWindow(cliEnv, !!options.preserveEnv);
+		return { hasShellEnvironment: isLaunchedFromCliWithShellEnvironment(cliEnv), windowEnv: windowEnv === cliEnv ? 'all' : windowEnv };
+	}
+
+	test('only a CLI without a terminal on macOS or Linux lacks the shell environment', () => {
+		const all = { hasShellEnvironment: true, windowEnv: 'all' };
+		const withoutShellEnvironment = { hasShellEnvironment: false, windowEnv: 'all' };
+
+		// The app merges a window's environment over the environment of the running instance
+		const runningGuiInstanceEnv: IProcessEnvironment = { VSCODE_CLI: '1' };
+		markCliShellEnvironment(runningGuiInstanceEnv, false, false, OperatingSystem.Macintosh);
+		const terminalWindowEnv: IProcessEnvironment = { VSCODE_CLI: '1' };
+		markCliShellEnvironment(terminalWindowEnv, true, false, OperatingSystem.Macintosh);
+
+		assert.deepStrictEqual({
+			terminal: launch({ TERM: 'xterm-256color' }, { hasTerminal: true }),
+			terminalWithoutTerm: launch({}, { hasTerminal: true }),
+			pipedWithTerm: launch({ TERM: 'xterm-256color' }, { os: OperatingSystem.Linux }),
+			guiApp: launch({}),
+			guiAppWithDumbTerm: launch({ TERM: 'dumb' }, { os: OperatingSystem.Linux }),
+			guiAppWithPreserveEnv: launch({}, { preserveEnv: true }),
+			guiAppWithForceDisableUserEnv: launch({}, { forceDisableUserEnv: true }),
+			shellStartupFileWhileResolving: launch({ VSCODE_RESOLVING_ENVIRONMENT: '1' }),
+			guiAppOnWindows: launch({}, { os: OperatingSystem.Windows }),
+			terminalInheritingMarker: launch({ VSCODE_CLI_WITHOUT_SHELL_ENV: '1' }, { hasTerminal: true }),
+			terminalOverRunningGuiInstance: isLaunchedFromCliWithShellEnvironment({ ...runningGuiInstanceEnv, ...terminalWindowEnv }),
+			launcherWithoutMarkerOverRunningGuiInstance: isLaunchedFromCliWithShellEnvironment({ ...runningGuiInstanceEnv, ...getEnvironmentForWindow({ VSCODE_CLI: '1' }, false) }),
+			preserveEnvWithoutCliOverRunningGuiInstance: isLaunchedFromCliWithShellEnvironment({ ...runningGuiInstanceEnv, ...getEnvironmentForWindow({ PATH: '/custom/bin' }, true) }),
+			desktop: getEnvironmentForWindow({ PATH: '/usr/bin:/bin' }, false),
+			notCli: isLaunchedFromCliWithShellEnvironment({ TERM: 'xterm-256color' }),
+		}, {
+			terminal: all,
+			terminalWithoutTerm: all,
+			pipedWithTerm: all,
+			guiApp: withoutShellEnvironment,
+			guiAppWithDumbTerm: withoutShellEnvironment,
+			guiAppWithPreserveEnv: all,
+			guiAppWithForceDisableUserEnv: all,
+			shellStartupFileWhileResolving: all,
+			guiAppOnWindows: all,
+			terminalInheritingMarker: all,
+			terminalOverRunningGuiInstance: true,
+			launcherWithoutMarkerOverRunningGuiInstance: true,
+			preserveEnvWithoutCliOverRunningGuiInstance: true,
+			desktop: undefined,
+			notCli: false,
+		});
 	});
 
 	ensureNoDisposablesAreLeakedInTestSuite();

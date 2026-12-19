@@ -13,7 +13,7 @@ import { IProcessEnvironment, isWindows, OS } from '../../../base/common/platfor
 import { generateUuid } from '../../../base/common/uuid.js';
 import { getSystemShell } from '../../../base/node/shell.js';
 import { NativeParsedArgs } from '../../environment/common/argv.js';
-import { isLaunchedFromCli } from '../../environment/node/argvHelper.js';
+import { isLaunchedFromCli, isLaunchedFromCliWithShellEnvironment } from '../../environment/node/argvHelper.js';
 import { ILogService } from '../../log/common/log.js';
 import { Promises } from '../../../base/common/async.js';
 import { IConfigurationService } from '../../configuration/common/configuration.js';
@@ -46,8 +46,9 @@ export async function getResolvedShellEnv(configurationService: IConfigurationSe
 		return {};
 	}
 
-	// Skip if running from CLI already
-	else if (isLaunchedFromCli(env) && !args['force-user-env']) {
+	// Skip if running from a CLI that a terminal started, since its
+	// environment already holds the user's shell environment
+	else if (isLaunchedFromCliWithShellEnvironment(env) && !args['force-user-env']) {
 		logService.trace('resolveShellEnv(): skipped (VSCODE_CLI is set)');
 
 		return {};
@@ -55,8 +56,10 @@ export async function getResolvedShellEnv(configurationService: IConfigurationSe
 
 	// Otherwise resolve (macOS, Linux)
 	else {
-		if (isLaunchedFromCli(env)) {
+		if (isLaunchedFromCliWithShellEnvironment(env)) {
 			logService.trace('resolveShellEnv(): running (--force-user-env)');
+		} else if (isLaunchedFromCli(env)) {
+			logService.trace('resolveShellEnv(): running (CLI not started from a terminal)');
 		} else {
 			logService.trace('resolveShellEnv(): running (macOS/Linux)');
 		}

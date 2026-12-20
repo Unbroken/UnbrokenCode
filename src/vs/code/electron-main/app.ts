@@ -96,6 +96,7 @@ import { NotAvailableUpdateDialog } from '../../platform/update/electron-main/no
 import { DarwinUpdateService } from '../../platform/update/electron-main/updateService.darwin.js';
 import { LinuxUpdateService } from '../../platform/update/electron-main/updateService.linux.js';
 import { SnapUpdateService } from '../../platform/update/electron-main/updateService.snap.js';
+import { ensureLinuxDesktopEntries, getLinuxInstall } from '../../platform/update/electron-main/linuxInstall.js';
 import { Win32UpdateService } from '../../platform/update/electron-main/updateService.win32.js';
 import { UnattendedRestartScheduler } from '../../platform/update/electron-main/unattendedRestartScheduler.js';
 import { IUnattendedRestartReadinessProvider, UnattendedRestartChannelName } from '../../platform/lifecycle/common/unattendedRestart.js';
@@ -1907,7 +1908,21 @@ export class CodeApplication extends Disposable {
 		}
 	}
 
+	private async ensureLinuxDesktopEntries(): Promise<void> {
+		// Creates the entries of archive installations, and removes those of a removed archive
+		// installation when running from a DEB or RPM package, which installs its own.
+		const install = await getLinuxInstall(this.logService);
+		if (install) {
+			await ensureLinuxDesktopEntries(install, this.environmentMainService.appRoot, this.productService, this.logService);
+		}
+	}
+
 	private eventuallyAfterWindowOpen(instantiationService: IInstantiationService): void {
+
+		// Linux: add archive installations to the desktop's applications
+		if (isLinux && !isLinuxSnap && this.environmentMainService.isBuilt && !process.env['VSCODE_PORTABLE']) {
+			this.ensureLinuxDesktopEntries().catch(error => this.logService.error('Failed to create the desktop entries', error));
+		}
 
 		// Validate Device ID is up to date (delay this as it has shown significant perf impact)
 		// Refs: https://github.com/microsoft/vscode/issues/234064

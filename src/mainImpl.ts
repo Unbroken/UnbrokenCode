@@ -17,6 +17,7 @@ import { getUserDataPath } from './vs/platform/environment/node/userDataPath.js'
 import * as perf from './vs/base/common/performance.js';
 import { resolveNLSConfiguration } from './vs/base/node/nls.js';
 import { getUNCHost, addUNCHostToAllowlist } from './vs/base/node/unc.js';
+import { getXdgDataDirs, getXdgDataHome } from './vs/base/node/xdgPaths.js';
 import { INLSConfiguration } from './vs/nls.js';
 import { NativeParsedArgs } from './vs/platform/environment/common/argv.js';
 
@@ -69,11 +70,17 @@ perf.mark('code/didGetUserDataPath');
 
 if (process.platform === 'linux') {
 	const snapName = process.env['SNAP_INSTANCE_NAME'];
-	const installedDesktopName = product.linuxDesktopName && `/usr/share/applications/${product.linuxDesktopName}.desktop`;
 	if (snapName) {
 		app.setDesktopName(`${snapName}_${product.applicationName}.desktop`);
-	} else if (installedDesktopName && fs.existsSync(installedDesktopName)) {
-		app.setDesktopName(`${product.linuxDesktopName}.desktop`);
+	} else if (product.linuxDesktopName) {
+		// DEB and RPM packages install the desktop file in /usr/share, and archives create it in the user's
+		// applications after the first window opened (see `ensureLinuxDesktopEntries`), so builds use it
+		// from the start, and builds from sources and portable archives, which don't create it, only once
+		// it's in an applications directory.
+		const desktopFileName = `${product.linuxDesktopName}.desktop`;
+		if (!(process.env['VSCODE_DEV'] || portable.isPortable) || [getXdgDataHome(), ...getXdgDataDirs()].some(dataDir => fs.existsSync(path.join(dataDir, 'applications', desktopFileName)))) {
+			app.setDesktopName(desktopFileName);
+		}
 	}
 }
 

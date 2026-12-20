@@ -899,7 +899,7 @@ function buildReleaseBody(manifestMap: ManifestMap, tagName: string, commit: str
 		'### 🐧 Linux',
 		'- **Debian/Ubuntu**: Download deb and run `sudo dpkg -i UnbrokenCode-*.deb`',
 		'- **RedHat/Fedora**: Download rpm and run `sudo rpm -i UnbrokenCode-*.rpm`',
-		'- **Other**: Download tar.gz and extract',
+		'- **Other**: Download tar.gz and extract. Opening `unbroken-code://` links needs `update-desktop-database` (from `desktop-file-utils`)',
 		'- **CLI**: Download CLI package and add to PATH',
 		'',
 		'## 🔄 Auto-Update',

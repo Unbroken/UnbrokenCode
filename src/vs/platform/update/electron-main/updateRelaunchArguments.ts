@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { win32 } from '../../../base/common/path.js';
+import { posix, win32 } from '../../../base/common/path.js';
 import { cwd } from '../../../base/common/process.js';
 import { NativeParsedArgs } from '../../environment/common/argv.js';
 
@@ -120,25 +120,17 @@ export function quoteWindowsArgument(arg: string): string {
 }
 
 /**
- * Resolves a path-valued argument against the current working directory of this process, so it keeps pointing at the
- * same location once the installer relaunches the application from the install directory. Windows path semantics are
- * used explicitly because these arguments are only ever consumed by the Windows installer.
+ * Returns the curated persistent arguments to carry forward across an update relaunch, one argument per entry.
+ * Path-valued arguments are made absolute against `currentWorkingDirectory` with the path semantics of `pathModule`,
+ * since the application is relaunched from another working directory.
  */
-function toAbsolutePath(value: string, currentWorkingDirectory: string): string {
-	return win32.isAbsolute(value) ? value : win32.resolve(currentWorkingDirectory, value);
-}
-
-/**
- * Builds the Windows-quoted command line tail carrying the curated persistent arguments forward across an update
- * relaunch. Returns an empty string when there are no such arguments.
- */
-export function getRelaunchArguments(args: NativeParsedArgs, rawArgs: readonly string[], currentWorkingDirectory: string = cwd()): string {
+function collectRelaunchArguments(args: NativeParsedArgs, rawArgs: readonly string[], currentWorkingDirectory: string, pathModule: typeof win32 | typeof posix): string[] {
 	const argv: string[] = [];
 
 	for (const key of RELAUNCH_STRING_ARGUMENTS) {
 		const value = args[key];
 		if (typeof value === 'string' && value.length > 0) {
-			argv.push(`--${key}=${RELAUNCH_PATH_ARGUMENTS.has(key) ? toAbsolutePath(value, currentWorkingDirectory) : value}`);
+			argv.push(`--${key}=${RELAUNCH_PATH_ARGUMENTS.has(key) && !pathModule.isAbsolute(value) ? pathModule.resolve(currentWorkingDirectory, value) : value}`);
 		}
 	}
 
@@ -159,5 +151,21 @@ export function getRelaunchArguments(args: NativeParsedArgs, rawArgs: readonly s
 		}
 	}
 
-	return argv.map(quoteWindowsArgument).join(' ');
+	return argv;
+}
+
+/**
+ * Builds the Windows-quoted command line tail carrying the curated persistent arguments forward across an update
+ * relaunch. Returns an empty string when there are no such arguments.
+ */
+export function getRelaunchArguments(args: NativeParsedArgs, rawArgs: readonly string[], currentWorkingDirectory: string = cwd()): string {
+	return collectRelaunchArguments(args, rawArgs, currentWorkingDirectory, win32).map(quoteWindowsArgument).join(' ');
+}
+
+/**
+ * Returns the curated persistent arguments to carry forward when an update installed on Linux relaunches the
+ * application, one argument per entry, with paths made absolute with POSIX semantics.
+ */
+export function getPosixRelaunchArguments(args: NativeParsedArgs, rawArgs: readonly string[], currentWorkingDirectory: string = cwd()): string[] {
+	return collectRelaunchArguments(args, rawArgs, currentWorkingDirectory, posix);
 }

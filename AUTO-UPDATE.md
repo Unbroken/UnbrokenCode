@@ -106,7 +106,7 @@ We've modified VS Code's `createUpdateURL` function in `abstractUpdateService.ts
 #### All Platforms
 - URL pattern: `https://github.com/Unbroken/UnbrokenCode/releases/download/update-feed/latest-{platform}.json`
 - macOS: `latest-darwin-{arm64|x64}.json` (Squirrel.Mac format)
-- Linux: `latest-linux-{x64|arm64|armhf}.json` (IUpdate format)
+- Linux: `latest-linux-{x64|arm64}.json` for the archive, `latest-linux-{x64|arm64}-{deb|rpm}.json` for the packages (IUpdate format)
 - Windows: `latest-win32-{x64|arm64}.json` (IUpdate format)
 - Format: VS Code IUpdate JSON (with version, url, sha256hash, etc.)
 - Compatible with VS Code's update mechanism
@@ -122,6 +122,25 @@ The update system now works directly with static GitHub releases feeds. The modi
 3. **Feed Request**: The app requests the appropriate platform-specific feed from GitHub
 4. **Version Comparison**: If a newer version is available, the update is downloaded
 5. **Installation**: User is prompted to restart to apply the update
+
+### Linux
+Installations from the `.tar.gz` archive and from the DEB and RPM packages update themselves. The app finds out which one it is by asking `dpkg-query -S` and `rpm -qf` for the package that owns its executable. Each one reads its own feed: `latest-linux-{arch}.json` for the archive, `latest-linux-{arch}-deb.json` and `latest-linux-{arch}-rpm.json` for the packages. If a release stream has no feed of the package yet, its installations read the archive feed and offer the release page. Snaps, installations of other package managers, such as pacman, and packages on systems whose `/usr` is read-only, such as Fedora Silverblue or openSUSE MicroOS, keep opening the release page instead.
+
+1. The update is downloaded to `~/.cache/uc-update` and checked against the `sha256hash` of the feed. Feeds without a hash fall back to the release page, as does running with `--ignore-certificate-errors`, since then the hash can't be trusted. Updates older than the running version, such as of another release stream, aren't offered.
+2. **Restart to Update** starts an installer while the app is still running. It copies the update, checks its hash again, and prepares it:
+   - Archive: it extracts the update next to the installation.
+   - DEB and RPM: it checks that the update is a package of the same name as the installed one.
+
+   Installing a package always takes administrator rights, as does replacing an archive whose folder or parent isn't writable, such as in `/usr/local` or `/opt`. The installer then runs with `pkexec`, which asks for an administrator password first. Dismissing the prompt keeps the update ready to install. These installations fall back to the release page on systems without `pkexec`, after it fails to elevate (such as without an authentication agent), and for archives unless root owns their parent folder and every folder above it and only root can write them. An archive whose `chrome-sandbox` root owns with setuid also installs with `pkexec`, which keeps it so. Running as root, whose environment may lead to a user's folders and programs, the app neither installs updates nor creates desktop entries.
+3. Once the app quits, the installer installs the update, and relaunches the app as the user with its session arguments (`--user-data-dir` and others):
+   - Archive: it checks that the update runs on the system (with `ELECTRON_RUN_AS_NODE`), and swaps the folders with two renames, so a failure leaves the previous version, and keeps the `data` folder of a portable installation. Archives whose user data, extensions, shared data, agent plugins or update cache are elsewhere in the installation's folder, which the update would delete, open the release page instead.
+   - DEB: `apt-get install --no-remove` (or `dpkg -i --refuse-downgrade` without apt), which waits up to 5 minutes for the package lock and installs new dependencies, but fails rather than remove other packages.
+   - RPM: `dnf upgrade`, `zypper install`, `yum upgrade` or `rpm -U`, whichever the system has first.
+   - None of them downgrade, so a newer version installed meanwhile stays. After an RPM install, the installer compares the installed version with the update's (with `rpm.vercmp`), since package managers can skip a package, such as for a missing dependency, and still succeed.
+
+   An installation that a quit veto stopped cancels the update. A failure after the app quit is shown in the title bar at the next start, and the output of the package manager is in the main log.
+
+At startup, archive installations also create the desktop's entries for themselves in `~/.local/share` if no other entries are installed: `se.unbroken.UnbrokenCode.desktop` and `se.unbroken.UnbrokenCode.UrlHandler.desktop` (the `unbroken-code://` URLs). Unlike the packages, they don't register the MIME type of `.code-workspace` files, which would take those files over from VS Code. Entries they created are marked with `X-Archive-Install-Executable`, kept with the user's edits, updated when they launch an installation that was moved or removed, and removed when the app runs from a DEB or RPM package and the archive is gone. Builds use `se.unbroken.UnbrokenCode` as their desktop name, so their windows match their launcher.
 
 ## Testing Auto-Updates
 

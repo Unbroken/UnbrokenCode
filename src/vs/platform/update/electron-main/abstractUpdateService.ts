@@ -300,7 +300,9 @@ export abstract class AbstractUpdateService extends Disposable implements IUpdat
 		}
 
 		this.quality = quality;
-		this.releaseStream = this.configurationService.getValue<string>('update.releaseStream') || 'stable';
+		// Only the declared streams, as the value is part of the URL of the feed that updates are checked against.
+		const releaseStream = this.configurationService.getValue<string>('update.releaseStream');
+		this.releaseStream = releaseStream === 'beta' || releaseStream === 'rc' ? releaseStream : 'stable';
 		this.logService.info('update#ctor - release stream:', this.releaseStream);
 
 		// Move to Idle so one-time platform init (which may resume a pending update) can act; it requires Idle.
@@ -596,6 +598,17 @@ export abstract class AbstractUpdateService extends Disposable implements IUpdat
 			return;
 		}
 
+		if (!await this.prepareToQuitAndInstall(options)) {
+			this.logService.info('update#quitAndInstall(): the update could not be prepared for installing, not shutting down');
+			return;
+		}
+
+		if (this.state.type !== StateType.Ready || options?.token?.isCancellationRequested) {
+			this.logService.info('update#quitAndInstall(): cancelled while preparing the update for installing');
+			this.onQuitAndInstallAborted();
+			return;
+		}
+
 		// Remember the Ready state so we can restore it if the quit is vetoed
 		const readyState = this.state;
 
@@ -606,6 +619,7 @@ export abstract class AbstractUpdateService extends Disposable implements IUpdat
 			this.logService.trace(`update#quitAndInstall(): after lifecycle quit() with veto: ${vetod}`);
 			if (vetod) {
 				this.logService.info('update#quitAndInstall(): quit was vetoed, restoring Ready state');
+				this.onQuitAndInstallAborted();
 				this.setState(readyState);
 				return;
 			}
@@ -770,6 +784,23 @@ export abstract class AbstractUpdateService extends Disposable implements IUpdat
 	}
 
 	protected doQuitAndInstall(options?: IQuitAndInstallOptions): void {
+		// noop
+	}
+
+	/**
+	 * Runs in the Ready state before shutting down to install the update, such as to ask for permission to install
+	 * it. Returns whether to go on and shut down. If the shutdown doesn't happen after all,
+	 * {@link onQuitAndInstallAborted} is called.
+	 */
+	protected async prepareToQuitAndInstall(options?: IQuitAndInstallOptions): Promise<boolean> {
+		return true;
+	}
+
+	/**
+	 * Called when shutting down to install the update was aborted after {@link prepareToQuitAndInstall} succeeded,
+	 * such as when the shutdown is vetoed.
+	 */
+	protected onQuitAndInstallAborted(): void {
 		// noop
 	}
 

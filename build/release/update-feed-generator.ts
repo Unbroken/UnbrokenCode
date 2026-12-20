@@ -93,10 +93,16 @@ function getFeedKeysForAsset(manifest: PlatformManifest, baseKey: string, assetK
 		return [];
 	}
 	if (manifest.platform === 'linux') {
-		if (assetKey === 'app-tar') {
-			return [baseKey];
+		switch (assetKey) {
+			case 'app-tar':
+				return [baseKey];
+			case 'deb':
+				return [`${baseKey}-deb`];
+			case 'rpm':
+				return [`${baseKey}-rpm`];
+			default:
+				return [];
 		}
-		return [];
 	}
 	return [];
 }
@@ -418,8 +424,9 @@ async function uploadFeedAsset(octokit: Octokit, feed: UpdateFeed, streams: stri
 			}
 		}
 
-		// 2. Linux feeds (IUpdate format)
-		const linuxPlatforms = ['linux-x64', 'linux-arm64'];
+		// 2. Linux feeds (IUpdate format): the archive, and the DEB and RPM packages, which
+		// installations from those packages update themselves with
+		const linuxPlatforms = ['linux-x64', 'linux-arm64', 'linux-x64-deb', 'linux-arm64-deb', 'linux-x64-rpm', 'linux-arm64-rpm'];
 		for (const platform of linuxPlatforms) {
 			if (feed.latest[platform]) {
 				const iUpdateFeed: UpdateFeedEntry = {

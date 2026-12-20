@@ -71,7 +71,7 @@ export class UserDataProfilesMainService extends UserDataProfilesService impleme
 	}
 }
 
-function getAgentPluginsPath(args: NativeParsedArgs, userHome: URI): string {
+export function getAgentPluginsPath(args: NativeParsedArgs, userHome: URI): string {
 	const cliAgentPluginsDir = args['agent-plugins-dir'];
 	if (cliAgentPluginsDir) {
 		return resolve(cliAgentPluginsDir);

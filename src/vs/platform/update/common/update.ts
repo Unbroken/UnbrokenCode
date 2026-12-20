@@ -32,8 +32,8 @@ export interface IUpdate {
  *         ↓                    ↑
  *     Downloaded      →     Updating
  *
- * Available: There is an update available for download (linux, darwin on metered connection).
- * Ready: Code will be updated as soon as it restarts (win32, darwin).
+ * Available: There is an update available for download (linux installed by a package manager, darwin on metered connection).
+ * Ready: Code will be updated as soon as it restarts (win32, darwin, linux installed from an archive).
  * Downloaded: There is an update ready to be installed in the background (win32).
  * Overwriting: A newer update is being downloaded to replace the pending update (darwin).
  * Cancelling: Updates are being disabled at runtime; in-flight/pending work is being torn down before Disabled.
@@ -115,7 +115,7 @@ export const ENABLE_EARLY_STAGING_SETTING = 'update.enableEarlyStaging';
 /**
  * Whether a downloaded update can be applied by restarting while the screen is locked. Windows
  * is not verified yet: restored windows might show on top of the application the user was in.
- * Linux reports no screen locks and does not install updates on restart.
+ * Linux reports no screen locks.
  */
 export function isUnattendedRestartSupported(os: OperatingSystem): boolean {
 	return os === OperatingSystem.Macintosh;

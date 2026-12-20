@@ -80,7 +80,8 @@ export function parseReleaseNotesFeedJson(text: string | undefined): IReleaseNot
 	};
 }
 
-function compareVersions(a: string, b: string): number {
+/** Compares two product versions such as `1.146.71` by their numbers. */
+export function compareVersions(a: string, b: string): number {
 	const left = a.split('.').map(part => parseInt(part, 10) || 0);
 	const right = b.split('.').map(part => parseInt(part, 10) || 0);
 	for (let i = 0; i < Math.max(left.length, right.length); i++) {

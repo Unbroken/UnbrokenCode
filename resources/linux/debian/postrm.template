@@ -32,7 +32,8 @@ if [ -e '/usr/share/debconf/confmodule' ]; then
 	. /usr/share/debconf/confmodule
 	db_get @@NAME@@/add-microsoft-repo || true
 fi
-if [ "$RET" = "true" ]; then
+# Only Microsoft's builds register the Microsoft repository, so only they remove it.
+if [ "$RET" = "true" ] && { [ "@@NAME@@" = "code" ] || [ "@@NAME@@" = "code-insiders" ]; }; then
 	eval $(apt-config shell APT_SOURCE_PARTS Dir::Etc::sourceparts/d)
 	CODE_SOURCE_PART=${APT_SOURCE_PARTS}vscode.sources
 	rm -f $CODE_SOURCE_PART

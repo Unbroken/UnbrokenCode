@@ -405,6 +405,100 @@ static bool OtherAppFloatsWithKeyboard() {
 	return frontmost != nil && frontmost.processIdentifier != getpid() && frontmost.activationPolicy != NSApplicationActivationPolicyRegular;
 }
 
+// Notification Center shows its banners, and its panel, in a window of its own below the menu
+// bar, which a window covering the menu bar would hide. It keeps that window off screen while it
+// shows nothing, and macOS tells no other app as it shows, so its windows are looked up once and
+// then asked whether they are on screen, which is far cheaper than listing all windows each time.
+static NSRunningApplication *NotificationCenterApp = nil;
+static CFArrayRef NotificationCenterWindowIDs = nullptr; // `CGWindowID`s, as `CGWindowListCreateDescriptionFromArray` takes them
+static CFAbsoluteTime NotificationCenterWindowsSearchedAt = 0;
+
+// How often, in seconds, Notification Center's windows are looked for again while it has none,
+// such as while it is not running
+static const CFTimeInterval NotificationCenterSearchInterval = 5;
+
+// Makes Notification Center's windows be looked up again, such as when one went away or a
+// display was added, which can come with a window of its own
+static void ForgetNotificationCenterWindows() {
+	if (NotificationCenterWindowIDs != nullptr) {
+		CFRelease(NotificationCenterWindowIDs);
+		NotificationCenterWindowIDs = nullptr;
+	}
+	NotificationCenterWindowsSearchedAt = 0;
+}
+
+static void FindNotificationCenterWindows() {
+	ForgetNotificationCenterWindows();
+	NotificationCenterWindowsSearchedAt = CFAbsoluteTimeGetCurrent();
+	if (NotificationCenterApp == nil || NotificationCenterApp.isTerminated) {
+		NotificationCenterApp = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.notificationcenterui"].firstObject;
+		if (NotificationCenterApp == nil) {
+			return;
+		}
+	}
+
+	pid_t process = NotificationCenterApp.processIdentifier;
+	NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
+	NSMutableData *windowIDs = [NSMutableData data];
+	for (NSDictionary *info in windows) {
+		NSInteger layer = [info[(id)kCGWindowLayer] integerValue];
+		if ([info[(id)kCGWindowOwnerPID] intValue] == process && layer > NSNormalWindowLevel && layer < NSMainMenuWindowLevel) {
+			const void *windowID = (const void *)(uintptr_t)[info[(id)kCGWindowNumber] unsignedIntValue];
+			[windowIDs appendBytes:&windowID length:sizeof(windowID)];
+		}
+	}
+	if (windowIDs.length > 0) {
+		NotificationCenterWindowIDs = CFArrayCreate(kCFAllocatorDefault, (const void **)windowIDs.bytes, windowIDs.length / sizeof(const void *), nullptr);
+	}
+}
+
+// Returns whether Notification Center shows something, such as a banner, over the given
+// window's display.
+static bool NotificationCenterShowsOver(NSWindow *window) {
+	NSScreen *primaryScreen = NSScreen.screens.firstObject;
+	NSScreen *screen = window.screen;
+	if (primaryScreen == nil || screen == nil) {
+		return false;
+	}
+
+	if (NotificationCenterApp.isTerminated) {
+		ForgetNotificationCenterWindows();
+	}
+	if (NotificationCenterWindowIDs == nullptr && CFAbsoluteTimeGetCurrent() - NotificationCenterWindowsSearchedAt >= NotificationCenterSearchInterval) {
+		FindNotificationCenterWindows();
+	}
+	if (NotificationCenterWindowIDs == nullptr) {
+		return false;
+	}
+
+	NSArray *windows = CFBridgingRelease(CGWindowListCreateDescriptionFromArray(NotificationCenterWindowIDs));
+	if ((CFIndex)windows.count < CFArrayGetCount(NotificationCenterWindowIDs)) {
+		ForgetNotificationCenterWindows(); // one went away, so look again next time
+	}
+	for (NSDictionary *info in windows) {
+		CGRect bounds;
+		if (![info[(id)kCGWindowIsOnscreen] boolValue] || [info[(id)kCGWindowAlpha] doubleValue] <= 0 || ![info[(id)kCGWindowBounds] isKindOfClass:[NSDictionary class]] ||
+			!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &bounds)) {
+			continue;
+		}
+
+		// Window bounds have their origin at the top left corner of the primary display, with y growing downwards
+		NSRect frame = NSMakeRect(bounds.origin.x, NSMaxY(primaryScreen.frame) - CGRectGetMaxY(bounds), bounds.size.width, bounds.size.height);
+		if (NSIntersectsRect(frame, screen.frame)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// How often, in seconds, a window covering the menu bar asks whether Notification Center shows
+// something over it, so a banner can stay hidden for up to that long as it shows.
+static const NSTimeInterval NotificationCenterCheckInterval = 1;
+
+// How often, in seconds, it asks while Notification Center shows something over it, so that the
+// window covers the menu bar again soon after the banner goes.
+static const NSTimeInterval NotificationCenterShowingCheckInterval = 0.1;
+
 // Follows a window that covers the menu bar into and out of full screen: notes
 // whether it covers the menu bar in this full screen, which it decided on as it
 // entered, and raises it above the menu bar's backdrop while it is in full screen
@@ -413,8 +507,9 @@ static bool OtherAppFloatsWithKeyboard() {
 // its Space is the active one or it shows, such as as its Space slides in: macOS
 // does not switch to the Space of a window above the normal level as its app is
 // activated, such as from the Dock or an app switcher. It is not raised while an app
-// that floats its window over others, such as Spotlight, has the keyboard, since
-// such windows are below the menu bar. While raised, the mouse reaching the cutout reveals the menu bar, with
+// that floats its window over others, such as Spotlight, has the keyboard, or while
+// Notification Center shows a banner over it, since such windows are below the menu
+// bar. While raised, the mouse reaching the cutout reveals the menu bar, with
 // what the cutout shows, until macOS hides the menu bar again. Stops observing
 // when the window goes away.
 @interface UnbrokenMenuBarObserver : NSObject
@@ -428,6 +523,8 @@ static bool OtherAppFloatsWithKeyboard() {
 @property(nonatomic, strong) NSArray *mouseMonitors;
 @property(nonatomic, strong) NSTimer *revealedMenuBarTimer;
 @property(nonatomic) double revealedChromeBottom; // in screen coordinates
+@property(nonatomic, strong) NSTimer *notificationCenterTimer;
+@property(nonatomic) BOOL notificationCenterShows; // over the window, as last checked
 @end
 
 @implementation UnbrokenMenuBarObserver
@@ -501,6 +598,9 @@ static bool OtherAppFloatsWithKeyboard() {
 // The cutout moves when the display's resolution changes, which it can in full screen, and
 // comes and goes as the window moves to another display, such as with its Space
 - (void)screenDidChange:(NSNotification *)notification {
+	if ([notification.name isEqualToString:NSApplicationDidChangeScreenParametersNotification]) {
+		ForgetNotificationCenterWindows(); // a display added can come with a window of Notification Center's own
+	}
 	if (self.coversMenuBar && (self.window.styleMask & NSWindowStyleMaskFullScreen) != 0) {
 		[self followCutout];
 	}
@@ -567,14 +667,15 @@ static bool OtherAppFloatsWithKeyboard() {
 }
 
 // Covers the menu bar while the window's Space is the active one or the window shows, unless
-// the menu bar is revealed or a floating window of another app has the keyboard, and has the
+// the menu bar is revealed, a floating window of another app has the keyboard or Notification
+// Center shows something over the window, and has the
 // level it had before full screen otherwise. The window shows as soon as its Space starts to
 // slide in, such as with the trackpad, while its Space only becomes the active one once it is
 // all in.
 - (void)updateLevel {
 	NSWindow *window = self.window;
 	BOOL shows = (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
-	BOOL covers = self.revealedMenuBarTimer == nil && (window.isOnActiveSpace || shows) && !OtherAppFloatsWithKeyboard();
+	BOOL covers = self.revealedMenuBarTimer == nil && (window.isOnActiveSpace || shows) && !self.notificationCenterShows && !OtherAppFloatsWithKeyboard();
 	[self setWindowLevel:covers ? [self coveringLevel] : self.levelBeforeFullScreen.integerValue];
 }
 
@@ -599,6 +700,9 @@ static bool OtherAppFloatsWithKeyboard() {
 - (void)spaceVisibilityDidChange:(NSNotification *)notification {
 	if (self.levelBeforeFullScreen == nil) {
 		return;
+	}
+	if (self.notificationCenterTimer != nil) {
+		[self followNotificationCenter]; // whether a banner shows over the window as it comes or goes
 	}
 	[self followLevelChange];
 	[self updateLevel];
@@ -640,6 +744,41 @@ static bool OtherAppFloatsWithKeyboard() {
 		onMouseMoved();
 	}];
 	self.mouseMonitors = [NSArray arrayWithObjects:localMonitor, globalMonitor, nil];
+
+	[self followNotificationCenter];
+	[self watchNotificationCenter];
+}
+
+// Asks whether Notification Center shows something over the window, more often while it does
+- (void)watchNotificationCenter {
+	[self.notificationCenterTimer invalidate];
+	NSTimeInterval interval = self.notificationCenterShows ? NotificationCenterShowingCheckInterval : NotificationCenterCheckInterval;
+	__weak UnbrokenMenuBarObserver *weakSelf = self;
+	self.notificationCenterTimer = [NSTimer timerWithTimeInterval:interval repeats:YES block:^(NSTimer *) {
+		[weakSelf followNotificationCenter];
+	}];
+	self.notificationCenterTimer.tolerance = interval / 4;
+	[NSRunLoop.currentRunLoop addTimer:self.notificationCenterTimer forMode:NSRunLoopCommonModes]; // also while a menu is open
+}
+
+// Drops the window below the menu bar while Notification Center shows something over it, and
+// raises it again as that goes
+- (void)followNotificationCenter {
+	// Nothing shows over the window while it is on a Space that is not the active one, which also
+	// slows the checks down until the window shows again
+	NSWindow *window = self.window;
+	BOOL shows = (window.isOnActiveSpace || (window.occlusionState & NSWindowOcclusionStateVisible) != 0) && NotificationCenterShowsOver(window);
+	if (shows == self.notificationCenterShows) {
+		return;
+	}
+	self.notificationCenterShows = shows;
+	if (self.notificationCenterTimer != nil) {
+		[self watchNotificationCenter];
+	}
+	if (self.revealedMenuBarTimer == nil) {
+		[self followLevelChange];
+		[self updateLevel];
+	}
 }
 
 - (void)stopWatchingCutout {
@@ -647,6 +786,9 @@ static bool OtherAppFloatsWithKeyboard() {
 		[NSEvent removeMonitor:monitor];
 	}
 	self.mouseMonitors = nil;
+	[self.notificationCenterTimer invalidate];
+	self.notificationCenterTimer = nil;
+	self.notificationCenterShows = NO;
 	[self.revealedMenuBarTimer invalidate];
 	self.revealedMenuBarTimer = nil;
 }

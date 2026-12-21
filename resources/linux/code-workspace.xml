@@ -2,6 +2,8 @@
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
 	<mime-type type="application/x-@@NAME@@-workspace">
 		<comment>@@NAME_LONG@@ Workspace</comment>
-		<glob pattern="*.code-workspace"/>
+		<!-- Weighs more than the default 50 of VS Code's, to take these files over from it. Like VS Code's,
+		     it isn't case-sensitive, which KDE would rank below VS Code's. -->
+		<glob pattern="*.code-workspace" weight="60"/>
 	</mime-type>
 </mime-info>

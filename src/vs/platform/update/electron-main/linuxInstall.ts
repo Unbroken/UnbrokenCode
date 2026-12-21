@@ -303,7 +303,7 @@ function runIfAvailable(command: string, args: readonly string[], logService: IL
 	return new Promise(resolve => {
 		execFile(command, args, { timeout: 30 * 1000 }, error => {
 			if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
-				logService.warn(`update#ensureLinuxDesktopEntries - ${command} isn't installed, so desktops may not find the application by its URLs until it is`);
+				logService.warn(`update#ensureLinuxDesktopEntries - ${command} isn't installed, so desktops may not find the application by its URLs or workspace files until it is`);
 			} else if (error) {
 				logService.warn(`update#ensureLinuxDesktopEntries - ${command} failed`, error);
 			}
@@ -312,21 +312,56 @@ function runIfAvailable(command: string, args: readonly string[], logService: IL
 	});
 }
 
+/** Returns the desktop files that the `mimeinfo.cache` of `applicationsDir` has for `mimeType`. */
+async function getCachedHandlers(applicationsDir: string, mimeType: string): Promise<string[]> {
+	const cache = await readFileIfExists(path.join(applicationsDir, 'mimeinfo.cache')).catch(() => undefined) ?? '';
+	return cache.split('\n').find(line => line.startsWith(`${mimeType}=`))?.split('=')[1]?.split(';') ?? [];
+}
+
 /**
- * Removes the desktop files that an archive installation created in the user's applications, if
- * that installation has been removed since, such as after switching to a DEB or RPM package, or
- * its path now leads to the package's `executable` and the package's desktop file is in `dataDirs`.
- * The user's desktop files take precedence over the system's that the package installed.
+ * Returns whether the desktop file `fileName` that desktops use, the first in `applicationsDirs`,
+ * claims `mimeType`, isn't hidden and is in the cache of its folder, which desktops find it by.
  */
-async function isUrlHandlerMissingFromCache(applicationsDir: string, fileName: string, urlProtocol: string): Promise<boolean> {
+async function opensMimeType(applicationsDirs: readonly string[], fileName: string, mimeType: string): Promise<boolean> {
+	for (const applicationsDir of applicationsDirs) {
+		const filePath = path.join(applicationsDir, fileName);
+		const missing = await lstat(filePath).then(() => false, error => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''));
+		if (missing) {
+			continue;
+		}
+		// A file that can't be read, such as a dangling link, still hides those of later folders.
+		const content = await readFileIfExists(filePath).catch(() => undefined);
+		return content !== undefined && claimsMimeType(content, mimeType) && (await getCachedHandlers(applicationsDir, mimeType)).includes(fileName);
+	}
+	return false;
+}
+
+/** Returns whether the `[Desktop Entry]` group of a desktop file claims `mimeType` and isn't hidden. */
+function claimsMimeType(content: string, mimeType: string): boolean {
+	// Lines end only at CR or LF, not at the other characters that JavaScript takes as line terminators,
+	// and may be indented, as desktop tools accept.
+	const group: string[] = [];
+	let inEntry = false;
+	for (const line of content.split(/\r?\n/).map(line => line.replace(/^[ \t]+/, ''))) {
+		if (line.startsWith('[')) {
+			inEntry = line.trimEnd() === '[Desktop Entry]';
+		} else if (inEntry) {
+			group.push(line);
+		}
+	}
+	// The last of a key counts, as with the desktop tools.
+	const mimeTypes = group.findLast(line => /^MimeType\s*=/.test(line))?.replace(/^MimeType\s*=/, '').split(';').map(mimeType => mimeType.trim()) ?? [];
+	const hidden = group.findLast(line => /^Hidden\s*=/.test(line));
+	return !(hidden && /^Hidden\s*=\s*(true|1)\s*$/.test(hidden)) && mimeTypes.includes(mimeType);
+}
+
+/** Returns whether the user's desktop file `fileName`, whoever made it, claims `mimeType`, unless hidden, but the cache doesn't have it. */
+async function isMissingFromCache(applicationsDir: string, fileName: string, mimeType: string): Promise<boolean> {
 	const handler = await readFileIfExists(path.join(applicationsDir, fileName)).catch(() => undefined);
-	const mimeTypes = handler?.match(/^MimeType\s*=(.*)$/m)?.[1].split(';').map(mimeType => mimeType.trim()) ?? [];
-	if (handler === undefined || getGeneratedForExecutable(handler) === undefined || /^Hidden\s*=\s*true\s*$/m.test(handler) || !mimeTypes.includes(`x-scheme-handler/${urlProtocol}`)) {
+	if (handler === undefined || !claimsMimeType(handler, mimeType)) {
 		return false;
 	}
-	const cache = await readFileIfExists(path.join(applicationsDir, 'mimeinfo.cache')).catch(() => undefined) ?? '';
-	const handlers = cache.split('\n').find(line => line.startsWith(`x-scheme-handler/${urlProtocol}=`))?.split('=')[1]?.split(';') ?? [];
-	return !handlers.includes(fileName);
+	return !(await getCachedHandlers(applicationsDir, mimeType)).includes(fileName);
 }
 
 /** Returns whether one of `candidates` is a desktop file other than `filePath`, which a data folder may lead to too. */
@@ -341,6 +376,12 @@ async function hasOtherDesktopFile(filePath: string, candidates: readonly string
 	return false;
 }
 
+/**
+ * Removes the desktop files that an archive installation created in the user's applications, if
+ * that installation has been removed since, such as after switching to a DEB or RPM package, or
+ * its path now leads to the package's `executable` and the package's desktop file is in `dataDirs`.
+ * The user's desktop files take precedence over the system's that the package installed.
+ */
 async function removeStaleLinuxDesktopEntries(applicationsDir: string, fileNames: readonly string[], executable: string, dataDirs: readonly string[], logService: ILogService): Promise<boolean> {
 	let changed = false;
 	for (const fileName of fileNames) {
@@ -368,14 +409,60 @@ async function removeStaleLinuxDesktopEntries(applicationsDir: string, fileNames
 }
 
 /**
+ * Registers the MIME type of workspace files in the user's MIME database, as the DEB and RPM
+ * packages do in the system's, so that desktops open `*.code-workspace` files with the
+ * application, which its desktop file claims, also over VS Code. A definition that the system
+ * has already, such as from a package, or the user has, which they may have edited, is kept,
+ * and the database is rebuilt when it's older than the user's definition.
+ */
+async function ensureWorkspaceMimeType(templateDir: string, dataHome: string, dataDirs: readonly string[], productService: IProductService, logService: ILogService): Promise<void> {
+	const fileName = `${productService.applicationName}-workspace.xml`;
+	const template = await readFileIfExists(path.join(templateDir, 'code-workspace.xml')).catch(() => undefined);
+	if (template === undefined) {
+		logService.info('update#ensureLinuxDesktopEntries - the installation has no code-workspace.xml');
+		return;
+	}
+
+	const values: Record<string, string> = { NAME_LONG: productService.nameLong, NAME: productService.applicationName };
+	const content = template.replace(/@@([A-Z_]+)@@/g, (placeholder, name: string) => values[name] ?? placeholder);
+	const mimeDir = path.join(dataHome, 'mime');
+	const filePath = path.join(mimeDir, 'packages', fileName);
+	try {
+		// A link is one that the user manages, such as to their dotfiles, which is kept like a file.
+		const link = await lstat(filePath).catch(() => undefined);
+		const definition = await stat(filePath).catch(() => undefined);
+		if (link?.isSymbolicLink() && !definition) {
+			return; // a link that leads nowhere
+		}
+		if (link && definition) {
+			// Rebuild the database if it's older, such as after an earlier attempt failed, or than the
+			// link, which may lead to an older file now, by their change times, which copies keep too.
+			const database = await stat(path.join(mimeDir, 'mime.cache')).catch(() => undefined);
+			if (database && database.mtimeMs >= Math.max(link.ctimeMs, definition.ctimeMs)) {
+				return;
+			}
+		} else if ((await Promise.all(dataDirs.map(dataDir => exists(path.join(dataDir, 'mime', 'packages', fileName))))).some(Boolean)) {
+			return; // installed for the system, such as by a package
+		} else {
+			await writeFileAtomically(filePath, content);
+			logService.info(`update#ensureLinuxDesktopEntries - created ${filePath}`);
+		}
+	} catch (error) {
+		logService.warn(`update#ensureLinuxDesktopEntries - failed to write ${filePath}`, error);
+		return;
+	}
+
+	await runIfAvailable('update-mime-database', [mimeDir], logService);
+}
+
+/**
  * Creates the desktop files of an archive installation in the user's applications, as the DEB
  * and RPM packages install them in the system's, so that the application is in the desktop's
  * launcher, opens its URLs and is the window's application:
- * - `<linuxDesktopName>.desktop`, which launches the application
+ * - `<linuxDesktopName>.desktop`, which launches the application and opens workspace files
  * - `<linuxDesktopName>.UrlHandler.desktop`, which opens its URLs
  *
- * Unlike the packages, it doesn't register the MIME type of workspace files, whose `*.code-workspace`
- * pattern would take those files over from VS Code for the user.
+ * It also registers the MIME type of workspace files, see {@link ensureWorkspaceMimeType}.
  *
  * A file that is already in the user's or the system's directories is kept, also one this created
  * earlier for this installation, which the user may have edited, unless it is one this created for
@@ -458,10 +545,18 @@ export async function ensureLinuxDesktopEntries(install: Pick<ILinuxInstall, 'ki
 		}
 	}
 
-	// Update the cache that desktops find applications by URL scheme in, if the tool is there, also
-	// when an earlier attempt didn't add the URL handler that this created, unless the user hid it.
-	if (changedApplications || await isUrlHandlerMissingFromCache(applicationsDir, `${desktopName}.UrlHandler.desktop`, productService.urlProtocol)) {
+	// Update the cache that desktops find applications by URL scheme and MIME type in, if the tool is
+	// there, also when an earlier attempt didn't add the launchers, unless the user hid them.
+	const workspaceMimeType = `application/x-${productService.applicationName}-workspace`;
+	if (changedApplications
+		|| await isMissingFromCache(applicationsDir, `${desktopName}.UrlHandler.desktop`, `x-scheme-handler/${productService.urlProtocol}`)
+		|| await isMissingFromCache(applicationsDir, `${desktopName}.desktop`, workspaceMimeType)) {
 		await runIfAvailable('update-desktop-database', [applicationsDir], logService);
+	}
+
+	// Register the type only when the launcher opens it, so that the files don't lose their application.
+	if (await opensMimeType([dataHome, ...dataDirs].map(dataDir => path.join(dataDir, 'applications')), `${desktopName}.desktop`, workspaceMimeType)) {
+		await ensureWorkspaceMimeType(templateDir, dataHome, dataDirs, productService, logService);
 	}
 
 	return changedApplications;

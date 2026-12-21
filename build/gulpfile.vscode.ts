@@ -435,7 +435,7 @@ function packageTask(platform: string, arch: string, sourceFolderName: string, d
 		} else if (platform === 'linux') {
 			const policyDest = gulp.src('.build/policies/linux/**', { base: '.build/policies/linux' })
 				.pipe(rename(f => f.dirname = `policies/${f.dirname}`));
-			all = merge(all, gulp.src(['resources/linux/code.png', 'resources/linux/code.desktop', 'resources/linux/code-url-handler.desktop'], { base: '.' }), policyDest);
+			all = merge(all, gulp.src(['resources/linux/code.png', 'resources/linux/code.desktop', 'resources/linux/code-url-handler.desktop', 'resources/linux/code-workspace.xml'], { base: '.' }), policyDest);
 		} else if (platform === 'darwin') {
 			const shortcut = gulp.src('resources/darwin/bin/code.sh')
 				.pipe(replace('@@APPNAME@@', product.applicationName))

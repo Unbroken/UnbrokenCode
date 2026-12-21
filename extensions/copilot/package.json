@@ -22,7 +22,7 @@
   "icon": "assets/copilot.png",
   "pricing": "Trial",
   "engines": {
-    "vscode": "^1.150.78",
+    "vscode": "^1.150.79",
     "npm": ">=9.0.0",
     "node": ">=22.14.0"
   },

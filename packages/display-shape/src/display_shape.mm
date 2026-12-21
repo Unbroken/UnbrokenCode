@@ -217,6 +217,8 @@ static NSRect GetGrownCutout(NSWindow *window, NSRect cutout) {
 	return NSMakeRect(center - halfWidth, NSMinY(cutout), halfWidth * 2, NSHeight(cutout));
 }
 
+static NSRect GetLaidOutFrame(NSWindow *window);
+
 // Returns where the camera cutout at the top of the given window's display, with
 // what macOS shows beside it, reaches into the window, in points from the window's
 // top left corner, and whether the cutout floats below the top edge of the
@@ -233,7 +235,7 @@ static napi_value GetWindowDisplayCutout(napi_env env, napi_callback_info info) 
 	@autoreleasepool {
 		NSWindow *window = GetWindow(env, argv[0]);
 		NSRect cutout = GetCutout(window.screen);
-		NSRect frame = window.frame;
+		NSRect frame = GetLaidOutFrame(window);
 		if (NSIsEmptyRect(cutout) || NSMaxY(frame) <= NSMinY(cutout) || NSMaxX(frame) <= NSMinX(cutout) || NSMinX(frame) >= NSMaxX(cutout)) {
 			return undefined; // no cutout, or the window is clear of it
 		}
@@ -491,6 +493,13 @@ static bool NotificationCenterShowsOver(NSWindow *window) {
 	return false;
 }
 
+// Returns the height of the menu bar on the given display with a camera cutout, which is taller than
+// the cutout's band, also while the app hides the menu bar. Measured on the display itself, as the
+// app's main menu tells the height of the menu bar on the main display.
+static double GetMenuBarHeight(NSScreen *screen) {
+	return MAX(NSMaxY(screen.frame) - NSMaxY(screen.visibleFrame), NSHeight(GetCutout(screen)));
+}
+
 // How often, in seconds, a window covering the menu bar asks whether Notification Center shows
 // something over it, so a banner can stay hidden for up to that long as it shows.
 static const NSTimeInterval NotificationCenterCheckInterval = 1;
@@ -525,6 +534,7 @@ static const NSTimeInterval NotificationCenterShowingCheckInterval = 0.1;
 @property(nonatomic) double revealedChromeBottom; // in screen coordinates
 @property(nonatomic, strong) NSTimer *notificationCenterTimer;
 @property(nonatomic) BOOL notificationCenterShows; // over the window, as last checked
+@property(nonatomic) BOOL madeRoomForMenuBar; // whether the window's top was moved below the menu bar here
 @end
 
 @implementation UnbrokenMenuBarObserver
@@ -591,7 +601,7 @@ static const NSTimeInterval NotificationCenterShowingCheckInterval = 0.1;
 	if ((window.styleMask & NSWindowStyleMaskFullScreen) == 0) {
 		return; // it will tell as it enters full screen, if it is entering it
 	}
-	self.coversMenuBar = WantsToCoverMenuBar(window) && window.screen != nil && NSMaxY(window.frame) >= NSMaxY(window.screen.frame) - 0.5;
+	self.coversMenuBar = WantsToCoverMenuBar(window) && window.screen != nil && NSMaxY(GetLaidOutFrame(window)) >= NSMaxY(window.screen.frame) - 0.5; // also while moved below the menu bar for a banner
 	[self followCutout];
 }
 
@@ -643,6 +653,7 @@ static const NSTimeInterval NotificationCenterShowingCheckInterval = 0.1;
 		[self setWindowLevel:self.levelBeforeFullScreen.integerValue];
 		self.levelBeforeFullScreen = nil;
 	}
+	self.madeRoomForMenuBar = NO; // the window leaves full screen, or the display has no cutout, so macOS decides on its frame
 }
 
 // Keeps a level the window was given meanwhile, such as by pinning it on top, as the one to
@@ -675,8 +686,39 @@ static const NSTimeInterval NotificationCenterShowingCheckInterval = 0.1;
 - (void)updateLevel {
 	NSWindow *window = self.window;
 	BOOL shows = (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
-	BOOL covers = self.revealedMenuBarTimer == nil && (window.isOnActiveSpace || shows) && !self.notificationCenterShows && !OtherAppFloatsWithKeyboard();
-	[self setWindowLevel:covers ? [self coveringLevel] : self.levelBeforeFullScreen.integerValue];
+	BOOL onScreen = self.revealedMenuBarTimer == nil && (window.isOnActiveSpace || shows);
+	BOOL floatsOver = onScreen && (self.notificationCenterShows || OtherAppFloatsWithKeyboard());
+	[self setWindowLevel:onScreen && !floatsOver ? [self coveringLevel] : self.levelBeforeFullScreen.integerValue];
+	if (self.revealedMenuBarTimer == nil) {
+		// The frame stays while the menu bar is revealed, and is decided as it hides, and the window
+		// only moves down once its Space is the active one, not as it slides in with a swipe that can
+		// be taken back
+		[self makeRoomForMenuBar:floatsOver && window.isOnActiveSpace];
+	}
+}
+
+// Moves the window's top below the menu bar while it is dropped below the menu bar for something
+// of another app that floats over it, so that the menu bar's backdrop, which then shows over the
+// window, leaves its title bar be, as it does in full screen on a display without a cutout. Gives
+// the window the whole display back as that goes. Not done as the mouse reveals the menu bar, which
+// covers the top of full screen windows, nor when the window's Space is not the active one. Only
+// the top moves, so that a window sharing the display in Split View keeps its side.
+- (void)makeRoomForMenuBar:(BOOL)makesRoom {
+	if (!makesRoom && !self.madeRoomForMenuBar) {
+		return; // the frame is macOS's to decide
+	}
+
+	NSWindow *window = self.window;
+	NSScreen *screen = window.screen;
+	if (screen == nil) {
+		return;
+	}
+	self.madeRoomForMenuBar = makesRoom;
+	NSRect frame = window.frame;
+	frame.size.height = NSMaxY(screen.frame) - (makesRoom ? GetMenuBarHeight(screen) : 0) - NSMinY(frame);
+	if (!NSEqualRects(window.frame, frame)) {
+		[window setFrame:frame display:YES animate:NO];
+	}
 }
 
 // Follows the keyboard moving to or from a floating window of another app, such as Spotlight's.
@@ -845,6 +887,17 @@ static const NSTimeInterval NotificationCenterShowingCheckInterval = 0.1;
 }
 
 @end
+
+// Returns the frame the given window lays out for: the whole display while its top is moved below the
+// menu bar for a moment, so that its title bar keeps its place beside the cutout, only lower.
+static NSRect GetLaidOutFrame(NSWindow *window) {
+	UnbrokenMenuBarObserver *observer = window != nil ? objc_getAssociatedObject(window, &MenuBarObserverKey) : nil;
+	NSRect frame = window.frame;
+	if (observer.madeRoomForMenuBar && window.screen != nil) {
+		frame.size.height = NSMaxY(window.screen.frame) - NSMinY(frame);
+	}
+	return frame;
+}
 
 // Tells the given window's full screen that its level was just changed elsewhere.
 static napi_value WindowLevelDidChange(napi_env env, napi_callback_info info) {

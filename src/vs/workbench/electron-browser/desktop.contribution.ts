@@ -19,7 +19,7 @@ import { IsMacContext } from '../../platform/contextkey/common/contextkeys.js';
 import { INativeHostService } from '../../platform/native/common/native.js';
 import { IJSONContributionRegistry, Extensions as JSONExtensions } from '../../platform/jsonschemas/common/jsonContributionRegistry.js';
 import { IJSONSchema } from '../../base/common/jsonSchema.js';
-import { UninstallShellScriptAction } from './actions/installActions.js';
+import { InstallShellScriptAction, UninstallShellScriptAction } from './actions/installActions.js';
 import { EditorsVisibleContext, SingleEditorGroupsContext } from '../common/contextkeys.js';
 import { TELEMETRY_SETTING_ID } from '../../platform/telemetry/common/telemetry.js';
 import { IConfigurationService } from '../../platform/configuration/common/configuration.js';
@@ -62,9 +62,12 @@ import product from '../../platform/product/common/product.js';
 		});
 	}
 
-	// Actions: Install Shell Script (macOS only)
-	if (isMacintosh) {
+	// Actions: Install Shell Script (macOS and Linux; macOS registers the install action with the terminal's)
+	if (isMacintosh || isLinux) {
 		registerAction2(UninstallShellScriptAction);
+	}
+	if (isLinux) {
+		registerAction2(InstallShellScriptAction);
 	}
 
 	// Quit

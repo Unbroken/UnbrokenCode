@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as fs from 'fs';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { app, BrowserWindow, clipboard, contentTracing, desktopCapturer, Display, Menu, MessageBoxOptions, MessageBoxReturnValue, nativeImage, Notification, OpenDevToolsOptions, OpenDialogOptions, OpenDialogReturnValue, powerMonitor, SaveDialogOptions, SaveDialogReturnValue, screen, shell, systemPreferences, webContents } from 'electron';
 import { arch, cpus, freemem, loadavg, platform, release, totalmem, type } from 'os';
 import { promisify } from 'util';
@@ -12,7 +12,7 @@ import { memoize } from '../../../base/common/decorators.js';
 import { Emitter, Event } from '../../../base/common/event.js';
 import { Disposable, DisposableMap, DisposableStore, toDisposable } from '../../../base/common/lifecycle.js';
 import { matchesSomeScheme, Schemas } from '../../../base/common/network.js';
-import { dirname, isAbsolute, join, posix, resolve, win32 } from '../../../base/common/path.js';
+import { basename, dirname, isAbsolute, join, posix, resolve, win32 } from '../../../base/common/path.js';
 import { isLinux, isMacintosh, isWindows } from '../../../base/common/platform.js';
 import { AddFirstParameterToFunctions, hasKey } from '../../../base/common/types.js';
 import { URI, UriComponents } from '../../../base/common/uri.js';
@@ -35,6 +35,7 @@ import { IGlobalKeybindingsMainService } from '../../globalKeybindings/electron-
 import { IGPUProcessMainService } from '../../gpu/electron-main/gpuProcessMainService.js';
 import { IProductService } from '../../product/common/productService.js';
 import { IPartsSplash } from '../../theme/common/themeService.js';
+import { findPkexec } from '../../update/electron-main/linuxInstall.js';
 import { IThemeMainService } from '../../theme/electron-main/themeMainService.js';
 import { defaultWindowState, ICodeWindow, LoadReason } from '../../window/electron-main/window.js';
 import { AGENTS_LAUNCHER_IPC_CHANNEL, AgentsWindowOpenSource, IAgentsLauncherOptions, IColorScheme, IOpenedAuxiliaryWindow, IOpenedMainWindow, IOpenEmptyWindowOptions, IOpenWindowOptions, IPoint, IRectangle, IWindowFolderLocation, IWindowOpenable } from '../../window/common/window.js';
@@ -48,7 +49,7 @@ import { WindowProfiler } from '../../profiling/electron-main/windowProfiling.js
 import { IV8Profile } from '../../profiling/common/profiling.js';
 import { IAuxiliaryWindowsMainService } from '../../auxiliaryWindow/electron-main/auxiliaryWindows.js';
 import { IAuxiliaryWindow } from '../../auxiliaryWindow/electron-main/auxiliaryWindow.js';
-import { CancellationError, getErrorMessage } from '../../../base/common/errors.js';
+import { CancellationError, getErrorMessage, isCancellationError } from '../../../base/common/errors.js';
 import { extract, validateZip, zip, type IFile } from '../../../base/node/zip.js';
 import { IConfigurationService } from '../../configuration/common/configuration.js';
 import { IProxyAuthService } from './auth.js';
@@ -69,6 +70,11 @@ import { NO_DISPLAY_SHAPE } from '../../windows/electron-main/displayShapeMainSe
 const needsMouseMoveForwarder = isWindows && parseInt(process.versions.electron, 10) < 44;
 
 export interface INativeHostMainService extends AddFirstParameterToFunctions<ICommonNativeHostService, Promise<unknown> /* only methods, not events */, number | undefined /* window ID */> { }
+
+/** Quotes `value` as one argument for a POSIX shell. */
+function quoteShellArgument(value: string): string {
+	return `'${value.replace(/'/g, `'\\''`)}'`;
+}
 
 export const INativeHostMainService = createDecorator<INativeHostMainService>('nativeHostMainService');
 export class NativeHostMainService extends Disposable implements INativeHostMainService {
@@ -655,33 +661,102 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
 	//#endregion
 
 
-	//#region macOS Shell Command
+	//#region macOS and Linux Shell Command
 
 	async installShellCommand(windowId: number | undefined): Promise<void> {
 		const { source, target } = await this.getShellCommandLink();
 
 		// Only install unless already existing
-		try {
-			const { symbolicLink } = await SymlinkSupport.stat(source);
-			if (symbolicLink && !symbolicLink.dangling) {
-				const linkTargetRealPath = await Promises.realpath(source);
-				if (target === linkTargetRealPath) {
-					return;
+		if (isLinux) {
+			// A link that can't be followed, such as into another user's folder, is replaced.
+			const sourceStats = await fs.promises.lstat(source).catch(error => {
+				if (error.code !== 'ENOENT') {
+					throw error; // throw on any error but file not found
 				}
+				return undefined;
+			});
+			const sourceExists = sourceStats !== undefined;
+			if (sourceStats?.isDirectory()) {
+				throw new Error(localize('shellCommandFolder', "Unable to install the shell command '{0}', since a folder is in its place.", source));
 			}
-		} catch (error) {
-			if (error.code !== 'ENOENT') {
-				throw error; // throw on any error but file not found
+			// fs.promises.realpath resolves as the kernel does, unlike Promises.realpath's fallback.
+			if (sourceExists && await fs.promises.realpath(source).catch(() => undefined) === target) {
+				return;
+			}
+
+			// The DEB and RPM packages put the command in /usr/bin already, unless /usr/local/bin has
+			// another one, such as of an archive, which comes first in PATH.
+			if (!sourceExists && await this.isPackageShellCommand(target)) {
+				return;
+			}
+
+			// Without elevation where the user may write, such as the staff group on Debian, through a
+			// temporary link that replaces the old one at once. A missing folder is left to the elevated
+			// install, which creates it with the right permissions.
+			const temporary = randomPath(dirname(source), `.${basename(source)}`);
+			try {
+				await fs.promises.symlink(target, temporary);
+				try {
+					await fs.promises.rename(temporary, source);
+				} catch (error) {
+					await fs.promises.unlink(temporary).catch(() => undefined);
+					throw error;
+				}
+				return;
+			} catch (error) {
+				if (error.code === 'EROFS') {
+					throw this.#readOnlyError(source);
+				}
+				// such as without permission or without the folder, which the elevated install handles
+			}
+		} else {
+			try {
+				const { symbolicLink } = await SymlinkSupport.stat(source);
+				if (symbolicLink && !symbolicLink.dangling) {
+					const linkTargetRealPath = await Promises.realpath(source);
+					if (target === linkTargetRealPath) {
+						return;
+					}
+				}
+			} catch (error) {
+				if (error.code !== 'ENOENT') {
+					throw error; // throw on any error but file not found
+				}
 			}
 		}
 
-		await this.installShellCommandWithPrivileges(windowId, source, target);
+		await this.#installShellCommandWithPrivileges(windowId, source, target);
 	}
 
-	private async installShellCommandWithPrivileges(windowId: number | undefined, source: string, target: string): Promise<void> {
+	// The helpers that run commands as root are runtime-private (#), so that IPC, which calls a
+	// service's methods by name, can't reach them.
+	async #installShellCommandWithPrivileges(windowId: number | undefined, source: string, target: string): Promise<void> {
+		// On Linux, root works on the folder without links that only root can change, so that it can't be
+		// redirected. -T, so that a folder in the way fails instead of getting the link. Each new folder is
+		// listed, so that -m gives it 755 also when root's umask is stricter, and -p accepts one that
+		// another install made meanwhile.
+		const resolved = isLinux ? await this.#resolveRootControlledFolder(dirname(source)) : undefined;
+		if (isLinux && !resolved) {
+			throw new Error(localize('notRootControlledInstall', "Unable to install the shell command '{0}', since users other than root can change where it goes.", source));
+		}
+		// A missing folder on a read-only file system fails as missing above, before as read-only.
+		const existingFolder = resolved && (resolved.missing.length > 0 ? dirname(resolved.missing[0]) : resolved.folder);
+		if (existingFolder && await fs.promises.access(existingFolder, fs.constants.W_OK).then(() => false, error => error.code === 'EROFS')) {
+			throw this.#readOnlyError(source);
+		}
+		if (resolved && await this.#isPackageFolder(resolved.folder)) {
+			throw new Error(localize('packageFolderInstall', "Unable to install the shell command '{0}', since its folder is /usr/bin, which the package manager manages.", source));
+		}
+		const link = resolved ? join(resolved.folder, basename(source)) : source;
+		const folders = resolved?.missing ?? [];
+		const sudoCommand = `${folders.length ? `/usr/bin/sudo /bin/mkdir -p -m 755 ${folders.map(quoteShellArgument).join(' ')} && ` : ''}/usr/bin/sudo /bin/ln -sfT ${quoteShellArgument(target)} ${quoteShellArgument(link)}`;
+		const pkexec = isLinux ? await this.#findPkexecOrShowCommand(windowId, sudoCommand) : undefined;
+
 		const { response } = await this.showMessageBox(windowId, {
 			type: 'info',
-			message: localize('warnEscalation', "{0} will now prompt with 'osascript' for Administrator privileges to install the shell command.", this.productService.nameShort),
+			message: isLinux
+				? localize('warnEscalationLinux', "{0} will now prompt with 'pkexec' for Administrator privileges to install the shell command.", this.productService.nameShort)
+				: localize('warnEscalation', "{0} will now prompt with 'osascript' for Administrator privileges to install the shell command.", this.productService.nameShort),
 			buttons: [
 				localize({ key: 'ok', comment: ['&& denotes a mnemonic'] }, "&&OK"),
 				localize('cancel', "Cancel")
@@ -693,11 +768,142 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
 		}
 
 		try {
-			const command = `osascript -e "do shell script \\"mkdir -p /usr/local/bin && ln -sf \'${target}\' \'${source}\'\\" with administrator privileges"`;
-			await promisify(exec)(command);
+			if (isLinux) {
+				await this.#runWithPkexec(windowId, pkexec!, ['/bin/sh', '-c', 'target=$1 link=$2; shift 2; if [ "$#" -gt 0 ]; then /bin/mkdir -p -m 755 "$@" || exit 1; fi; /bin/ln -sfT "$target" "$link"', 'sh', target, link, ...folders], sudoCommand);
+			} else {
+				const command = `osascript -e "do shell script \\"mkdir -p /usr/local/bin && ln -sf \'${target}\' \'${source}\'\\" with administrator privileges"`;
+				await promisify(exec)(command);
+			}
 		} catch (error) {
+			if (isCancellationError(error)) {
+				throw error;
+			}
 			throw new Error(localize('cantCreateBinFolder', "Unable to install the shell command '{0}'.", source));
 		}
+	}
+
+	/** Returns whether `target` is the command that a DEB or RPM package put in /usr/bin. */
+	private async isPackageShellCommand(target: string): Promise<boolean> {
+		return await fs.promises.realpath(`/usr/bin/${this.productService.applicationName}`).catch(() => undefined) === target;
+	}
+
+	/** Returns whether /usr/bin has the command of a DEB or RPM package of this product, which installs it in /usr/share. */
+	private async hasPackageShellCommand(): Promise<boolean> {
+		const name = this.productService.applicationName;
+		return await fs.promises.realpath(`/usr/bin/${name}`).catch(() => undefined) === `/usr/share/${name}/bin/${name}`;
+	}
+
+	/**
+	 * Resolves the absolute `dir` as the kernel does, link by link, and returns it without links, with
+	 * the folders of it that are missing, if only root can change every folder on the way, including
+	 * those that links are in and lead through, so that neither the check nor the commands run as root
+	 * there can be redirected, such as on Debian, which lets the staff group write /usr/local.
+	 */
+	async #resolveRootControlledFolder(dir: string): Promise<{ readonly folder: string; readonly missing: readonly string[] } | undefined> {
+		const isRootControlled = (stats: fs.Stats) => stats.isDirectory() && stats.uid === 0 && (stats.mode & 0o022) === 0;
+		if (!isRootControlled(await fs.promises.stat('/'))) {
+			return undefined;
+		}
+		const pending = dir.split('/').filter(name => name && name !== '.');
+		let current = '/';
+		for (let links = 0; pending.length > 0;) {
+			const name = pending.shift()!;
+			if (name === '..') {
+				current = dirname(current);
+				continue;
+			}
+			const next = join(current, name);
+			const stats = await fs.promises.lstat(next).catch(error => error.code === 'ENOENT' ? undefined : null);
+			if (stats === null) {
+				return undefined;
+			}
+			if (stats === undefined) {
+				// The rest is missing, in a folder that only root can change, which creates it. A '..' in
+				// it could lead back to folders that weren't checked.
+				if (pending.includes('..')) {
+					return undefined;
+				}
+				const missing: string[] = [];
+				let folder = current;
+				for (const missingName of [name, ...pending]) {
+					folder = join(folder, missingName);
+					missing.push(folder);
+				}
+				return { folder, missing };
+			}
+			if (stats.isSymbolicLink()) {
+				if (++links > 40) {
+					return undefined;
+				}
+				const target = await fs.promises.readlink(next);
+				pending.unshift(...target.split('/').filter(name => name && name !== '.'));
+				if (target.startsWith('/')) {
+					current = '/';
+				}
+				continue;
+			}
+			if (!isRootControlled(stats)) {
+				return undefined;
+			}
+			current = next;
+		}
+		return { folder: current, missing: [] };
+	}
+
+	/**
+	 * Returns whether `folder` is /usr/bin, where packages put their commands, such as when /usr/local/bin
+	 * links to it or is a bind mount of it, by the device and inode, which both share.
+	 */
+	async #isPackageFolder(folder: string): Promise<boolean> {
+		// As bigints, since high inode numbers, such as of OverlayFS, lose precision as numbers.
+		const [folderStats, packageStats] = await Promise.all([fs.promises.stat(folder, { bigint: true }).catch(() => undefined), fs.promises.stat('/usr/bin', { bigint: true }).catch(() => undefined)]);
+		return folderStats !== undefined && packageStats !== undefined && folderStats.dev === packageStats.dev && folderStats.ino === packageStats.ino;
+	}
+
+	#readOnlyError(source: string): Error {
+		return new Error(localize('shellCommandReadOnly', "Unable to install the shell command '{0}', since its folder is on a read-only file system.", source));
+	}
+
+	/** Returns `pkexec`, or without it tells to run `command` in a terminal instead and throws a cancellation error. */
+	async #findPkexecOrShowCommand(windowId: number | undefined, command: string): Promise<string> {
+		return await findPkexec() ?? this.#showRunInTerminal(windowId, localize('noPkexec', "'pkexec' isn't installed. Run this in a terminal instead:"), command);
+	}
+
+	/**
+	 * Runs `args` as root with `pkexec`, which asks for the password, and throws a cancellation error
+	 * if the user dismisses it. When it can't ask, such as without an authentication agent, tells to
+	 * run `command` in a terminal instead and throws a cancellation error.
+	 */
+	async #runWithPkexec(windowId: number | undefined, pkexec: string, args: string[], command: string): Promise<void> {
+		try {
+			// Without a graphical agent, pkexec would ask in the terminal that started the application.
+			await promisify(execFile)(pkexec, ['--disable-internal-agent', ...args]);
+		} catch (error) {
+			if (error.code === 126) {
+				throw new CancellationError(); // the user dismissed the authentication dialog
+			}
+			if (error.code === 127) {
+				return this.#showRunInTerminal(windowId, localize('pkexecFailed', "'pkexec' couldn't authorize the change. Run this in a terminal instead:"), command);
+			}
+			throw error;
+		}
+	}
+
+	/** Shows `message` with `command`, which a button copies, since the text can't be selected on every desktop, and throws a cancellation error. */
+	async #showRunInTerminal(windowId: number | undefined, message: string, command: string): Promise<never> {
+		const { response } = await this.showMessageBox(windowId, {
+			type: 'warning',
+			message,
+			detail: command,
+			buttons: [
+				localize({ key: 'copyCommand', comment: ['&& denotes a mnemonic'] }, "&&Copy Command"),
+				localize('close', "Close")
+			]
+		});
+		if (response === 0) {
+			clipboard.writeText(command);
+		}
+		throw new CancellationError();
 	}
 
 	async uninstallShellCommand(windowId: number | undefined): Promise<void> {
@@ -707,10 +913,29 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
 			await fs.promises.unlink(source);
 		} catch (error) {
 			switch (error.code) {
+				case 'EPERM': // such as when the folder doesn't let this user remove another's link
 				case 'EACCES': {
+					// Neither can root remove a folder in its place.
+					if (isLinux && (await fs.promises.lstat(source).catch(() => undefined))?.isDirectory()) {
+						throw new Error(localize('shellCommandFolderUninstall', "Unable to uninstall the shell command '{0}', since a folder is in its place.", source));
+					}
+					// On Linux, root works on the folder without links that only root can change, as for install.
+					const resolved = isLinux ? await this.#resolveRootControlledFolder(dirname(source)) : undefined;
+					if (isLinux && !resolved) {
+						throw new Error(localize('notRootControlledUninstall', "Unable to uninstall the shell command '{0}', since users other than root can change where it is.", source));
+					}
+					if (resolved && await this.#isPackageFolder(resolved.folder)) {
+						throw new Error(localize('packageFolderUninstall', "Unable to uninstall the shell command '{0}', since its folder is /usr/bin, which the package manager manages.", source));
+					}
+					const link = resolved ? join(resolved.folder, basename(source)) : source;
+					const sudoCommand = `/usr/bin/sudo /bin/rm ${quoteShellArgument(link)}`;
+					const pkexec = isLinux ? await this.#findPkexecOrShowCommand(windowId, sudoCommand) : undefined;
+
 					const { response } = await this.showMessageBox(windowId, {
 						type: 'info',
-						message: localize('warnEscalationUninstall', "{0} will now prompt with 'osascript' for Administrator privileges to uninstall the shell command.", this.productService.nameShort),
+						message: isLinux
+							? localize('warnEscalationUninstallLinux', "{0} will now prompt with 'pkexec' for Administrator privileges to uninstall the shell command.", this.productService.nameShort)
+							: localize('warnEscalationUninstall', "{0} will now prompt with 'osascript' for Administrator privileges to uninstall the shell command.", this.productService.nameShort),
 						buttons: [
 							localize({ key: 'ok', comment: ['&& denotes a mnemonic'] }, "&&OK"),
 							localize('cancel', "Cancel")
@@ -722,23 +947,48 @@ export class NativeHostMainService extends Disposable implements INativeHostMain
 					}
 
 					try {
-						const command = `osascript -e "do shell script \\"rm \'${source}\'\\" with administrator privileges"`;
-						await promisify(exec)(command);
+						if (isLinux) {
+							await this.#runWithPkexec(windowId, pkexec!, ['/bin/rm', '-f', '--', link], sudoCommand);
+						} else {
+							const command = `osascript -e "do shell script \\"rm \'${source}\'\\" with administrator privileges"`;
+							await promisify(exec)(command);
+						}
 					} catch (error) {
+						if (isCancellationError(error)) {
+							throw error;
+						}
 						throw new Error(localize('cantUninstall', "Unable to uninstall the shell command '{0}'.", source));
 					}
 					break;
 				}
+				case 'EROFS': // also when there is nothing to remove on a read-only file system
+					if (!await fs.promises.lstat(source).then(() => false, lstatError => lstatError.code === 'ENOENT')) {
+						throw error;
+					}
+					break;
 				case 'ENOENT':
 					break; // ignore file not found
 				default:
 					throw error;
 			}
 		}
+
+		// The command that a DEB or RPM package put in /usr/bin stays until the package is removed, also
+		// when this is another installation, such as an archive. Only one the user can run counts.
+		const remaining = `/usr/bin/${this.productService.applicationName}`;
+		if (isLinux && await fs.promises.stat(remaining).then(stat => stat.isFile(), () => false) && await fs.promises.access(remaining, fs.constants.X_OK).then(() => true, () => false)) {
+			if (await this.hasPackageShellCommand()) {
+				throw new Error(localize('packageShellCommand', "The shell command '/usr/bin/{0}' belongs to the installed package, which removes it when the package is uninstalled.", this.productService.applicationName));
+			}
+			throw new Error(localize('otherShellCommand', "The shell command '/usr/bin/{0}' remains, which this command didn't install.", this.productService.applicationName));
+		}
 	}
 
 	private async getShellCommandLink(): Promise<{ readonly source: string; readonly target: string }> {
-		const target = resolve(this.environmentMainService.appRoot, 'bin', 'code');
+		// On Linux the command is next to the executable, as in the DEB and RPM packages and the archive.
+		const target = isLinux
+			? join(dirname(process.execPath), 'bin', this.productService.applicationName)
+			: resolve(this.environmentMainService.appRoot, 'bin', 'code');
 		const source = `/usr/local/bin/${this.productService.applicationName}`;
 
 		// Ensure source exists

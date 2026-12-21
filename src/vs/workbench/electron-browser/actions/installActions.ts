@@ -27,7 +27,8 @@ export class InstallShellScriptAction extends Action2 {
 		});
 	}
 
-	async run(accessor: ServicesAccessor): Promise<void> {
+	/** Returns whether the command is installed, so that callers such as the setup guide can tell. */
+	async run(accessor: ServicesAccessor): Promise<boolean> {
 		const nativeHostService = accessor.get(INativeHostService);
 		const dialogService = accessor.get(IDialogService);
 		const productService = accessor.get(IProductService);
@@ -36,12 +37,14 @@ export class InstallShellScriptAction extends Action2 {
 			await nativeHostService.installShellCommand();
 
 			dialogService.info(localize('successIn', "Shell command '{0}' successfully installed in PATH.", productService.applicationName));
+			return true;
 		} catch (error) {
 			if (isCancellationError(error)) {
-				return;
+				return false;
 			}
 
 			dialogService.error(toErrorMessage(error));
+			return false;
 		}
 	}
 }

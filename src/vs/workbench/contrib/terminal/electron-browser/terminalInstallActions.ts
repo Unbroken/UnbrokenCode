@@ -49,7 +49,7 @@ export class InstallShellScriptWithCopilotAction extends Action2 {
 		});
 	}
 
-	async run(accessor: ServicesAccessor): Promise<void> {
+	async run(accessor: ServicesAccessor): Promise<boolean> {
 		const legacyAction = new InstallShellScriptAction();
 		const configurationService = accessor.get(IConfigurationService);
 		const chatEntitlementService = accessor.get(IChatEntitlementService);
@@ -78,7 +78,7 @@ export class InstallShellScriptWithCopilotAction extends Action2 {
 		});
 
 		if (!pick) {
-			return;
+			return false;
 		}
 
 		if (pick.installCopilot) {

@@ -113,9 +113,14 @@ export class ShellCommandScreen extends BaseOnboardingScreen {
 		this.statusMessage.textContent = '';
 
 		try {
-			await this.commandService.executeCommand('workbench.action.installCommandLine');
+			// The command returns whether it installed, and shows why not itself.
+			if (!await this.commandService.executeCommand<boolean>('workbench.action.installCommandLine')) {
+				this.installButton.textContent = `Install '${this.productService.applicationName}' command in PATH`;
+				this.installButton.disabled = false;
+				return;
+			}
 			this.installButton.textContent = 'Installed';
-			this.statusMessage.textContent = `The '${this.productService.applicationName}' command is now available in your terminal.`;
+			this.statusMessage.textContent = `The '${this.productService.applicationName}' command is now available in new terminals.`;
 			this.statusMessage.classList.remove('error');
 			this.statusMessage.classList.add('success');
 		} catch {

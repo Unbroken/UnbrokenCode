@@ -43,7 +43,8 @@ export interface ILinuxInstall {
  * `pkexec` only elevates from its setuid install location, so it is only looked for there and
  * never in the `PATH`, which other programs of the user could put another `pkexec` first in.
  */
-const PKEXEC_PATHS = ['/usr/bin/pkexec', '/bin/pkexec', '/usr/local/bin/pkexec'];
+// Only where distributions install it, since some allow a group to write /usr/local/bin.
+const PKEXEC_PATHS = ['/usr/bin/pkexec', '/bin/pkexec'];
 
 /**
  * Returns whether a path doesn't exist, rather than can't be checked, such as without permission to
@@ -139,7 +140,8 @@ async function isUsrReadOnly(): Promise<boolean> {
 	}
 }
 
-async function findPkexec(): Promise<string | undefined> {
+/** Returns the path of `pkexec` in a system folder, not one that the user's `PATH` leads to. */
+export async function findPkexec(): Promise<string | undefined> {
 	for (const candidate of PKEXEC_PATHS) {
 		if (await exists(candidate, fsConstants.X_OK)) {
 			return candidate;

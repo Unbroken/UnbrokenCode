@@ -171,8 +171,8 @@ export abstract class AbstractUpdateService extends Disposable implements IUpdat
 	}
 
 	protected setState(state: State, options?: { deferred?: boolean }): void {
-		if (state.type === StateType.Updating) {
-			this.logService.trace('update#setState', state.type);
+		if (state.type === StateType.Updating || (state.type === StateType.Downloading && this._state.state.type === StateType.Downloading)) {
+			this.logService.trace('update#setState', state.type); // progress, such as of a download
 		} else {
 			this.logService.info('update#setState', state.type);
 		}

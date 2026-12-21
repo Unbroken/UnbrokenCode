@@ -71,11 +71,14 @@ export class UnbrokenMigrationPage extends EditorPane {
 		// Action buttons
 		const actions = append(content, $('.migration-actions'));
 
-		const installButton = append(actions, $('button.migration-button.primary'));
-		installButton.textContent = 'Install \'uc\' command in PATH';
-		this.contentDisposables.add(this.addDisposableListener(installButton, 'click', () => {
-			this.commandService.executeCommand('workbench.action.installCommandLine');
-		}));
+		// On Windows the installer puts the command in PATH, which has no command to do it.
+		if (!isWindows) {
+			const installButton = append(actions, $('button.migration-button.primary'));
+			installButton.textContent = 'Install \'uc\' command in PATH';
+			this.contentDisposables.add(this.addDisposableListener(installButton, 'click', () => {
+				this.commandService.executeCommand('workbench.action.installCommandLine');
+			}));
+		}
 
 		const closeButton = append(actions, $('button.migration-button.secondary'));
 		closeButton.textContent = 'Close';
@@ -108,10 +111,10 @@ export class UnbrokenMigrationPage extends EditorPane {
 		stepTitle.textContent = 'What happened';
 
 		const explanation = append(section, $('p.migration-explanation'));
-		explanation.textContent = 'The old "code" command has been automatically removed during the update. The new "uc" command should already be available if you had "Add to PATH" selected during installation.';
+		explanation.textContent = 'If you updated with the installer, it removed the old "code" command; if you still have the "unbroken-code" command of the first releases, delete unbroken-code and unbroken-code.cmd from the bin folder of the installation. The new "uc" command should already be available if you had "Add to PATH" selected during installation. If you use the portable .zip and extracted it over the old one, delete the old code, code.cmd, unbroken-code and unbroken-code.cmd from its bin folder if present; if you extracted it to a new folder, replace the old bin folder in your PATH with the new one.';
 
 		const note = append(section, $('p.migration-note'));
-		note.textContent = 'If the "uc" command is not working, try restarting your terminal or click the button below.';
+		note.textContent = 'If you used the installer and the "uc" command is not working, open Command Prompt from the Start menu, or quit Unbroken Code and open it again from the Start menu or its folder in File Explorer to use its own terminal. If it still doesn\'t work, quit Unbroken Code, run the installer again, select "Add to PATH (requires shell restart)" on its Select Additional Tasks page, and at the end clear "Launch Unbroken Code" and open it from the Start menu or its folder in File Explorer instead. If you use the portable .zip, add its bin folder to your PATH, then open Command Prompt from the Start menu, or quit Unbroken Code and open it again from File Explorer to use its own terminal.';
 	}
 
 	private renderLinuxInstructions(parent: HTMLElement): void {

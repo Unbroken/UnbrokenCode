@@ -14,6 +14,7 @@ import { IStorageService } from '../../../../../platform/storage/common/storage.
 import { ILifecycleService } from '../../../../services/lifecycle/common/lifecycle.js';
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { IProductService } from '../../../../../platform/product/common/productService.js';
+import { isWindows } from '../../../../../base/common/platform.js';
 
 export class ShellCommandScreen extends BaseOnboardingScreen {
 
@@ -63,7 +64,9 @@ export class ShellCommandScreen extends BaseOnboardingScreen {
 		const explanation = append(content, $('.shell-command-explanation'));
 
 		const introText = append(explanation, $('p.shell-command-intro'));
-		introText.textContent = `You can install a "${this.productService.applicationName}" command in your terminal that lets you open files and folders directly from the command line.`;
+		introText.textContent = isWindows
+			? `The "${this.productService.applicationName}" command lets you open files and folders in Unbroken Code directly from the command line.`
+			: `You can install a "${this.productService.applicationName}" command in your terminal that lets you open files and folders directly from the command line.`;
 
 		const useCasesTitle = append(explanation, $('h3.shell-command-uses-title'));
 		useCasesTitle.textContent = 'What you can do with it:';
@@ -74,7 +77,7 @@ export class ShellCommandScreen extends BaseOnboardingScreen {
 			[`${appName} .`, 'Open the current folder in Unbroken Code'],
 			[`${appName} myfile.txt`, 'Open a specific file'],
 			[`${appName} --diff file1 file2`, 'Compare two files side by side'],
-			[`${appName} -r ~/projects/myapp`, 'Open a folder and reuse the current window'],
+			[`${appName} -r myapp`, 'Open a folder and reuse the current window'],
 			[`some-command | ${appName} -`, 'Pipe output into the editor'],
 		];
 		for (const [command, description] of cases) {
@@ -83,6 +86,24 @@ export class ShellCommandScreen extends BaseOnboardingScreen {
 			cmd.textContent = command;
 			const desc = append(li, $('span.shell-command-desc'));
 			desc.textContent = ` \u2014 ${description}`;
+		}
+
+		// On Windows the installer puts the command in PATH, which has no command to do it later.
+		if (isWindows) {
+			const setupTitle = append(explanation, $('h3.shell-command-uses-title'));
+			setupTitle.textContent = 'How to get it:';
+
+			const setup = append(explanation, $('ul.shell-command-uses'));
+			for (const text of [
+				`If you selected "Add to PATH" when installing, it's ready: open Command Prompt from the Start menu and run "${appName} --version" to check it. Terminals that were already open, and those they start, may not have it, and Unbroken Code's own terminal may need you to click Finish, quit Unbroken Code and open it again from the Start menu or its folder in File Explorer.`,
+				'If you didn\'t, click Finish, quit Unbroken Code, run the installer again, select "Add to PATH (requires shell restart)" on its Select Additional Tasks page, and at the end clear "Launch Unbroken Code" and open it from the Start menu or its folder in File Explorer instead, so that its own terminal has the command.',
+				'If you use the portable .zip, add its bin folder to your PATH, then open Command Prompt from the Start menu, or click Finish, quit Unbroken Code and open it again from File Explorer to use its own terminal.',
+			]) {
+				append(setup, $('li')).textContent = text;
+			}
+
+			this.createFooter(this.container, { showSkip: true, showPrevious: true, nextLabel: 'Finish' });
+			return;
 		}
 
 		const noteText = append(explanation, $('p.shell-command-note'));

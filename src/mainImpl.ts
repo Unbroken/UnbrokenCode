@@ -416,6 +416,17 @@ function configureCommandlineSwitchesSync(cliArgs: NativeParsedArgs) {
 	// use up to 2
 	app.commandLine.appendSwitch('max-active-webgl-contexts', '32');
 
+	// On macOS, Skia Graphite can lose the GPU context when a window becomes visible again, such as after
+	// switching spaces, and the GPU process exits to recover. By default, Chromium responds to repeated exits
+	// by switching to software rendering, which has no display-p3 colors, until the app restarts, and by
+	// blocking WebGL, which the terminal uses. Keep using the GPU instead. Chromium still falls back to
+	// software rendering when the GPU process fails to initialize.
+	// Refs https://github.com/microsoft/vscode/issues/284162
+	if (process.platform === 'darwin') {
+		app.commandLine.appendSwitch('disable-gpu-process-crash-limit');
+		app.disableDomainBlockingFor3DAPIs();
+	}
+
 	return argvConfig;
 }
 
